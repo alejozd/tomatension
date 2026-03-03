@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
-
+import 'package:flutter/foundation.dart';
 import '../models/tension_data.dart';
 
 class DatabaseService {
@@ -168,45 +168,38 @@ class DatabaseService {
     required int ritmoCardiaco,
     required String fechaRegistro,
   }) async {
-    final HttpClient client = HttpClient();
-
     try {
-      final HttpClientRequest request = await client
-          .postUrl(Uri.parse('https://api.zdevs.uk/api/toma-tension/sync'))
-          .timeout(const Duration(seconds: 8));
+      final url = Uri.parse('https://api.zdevs.uk/api/toma-tension/sync');
 
-      request.headers.contentType = ContentType.json;
-      request.add(
-        utf8.encode(
-          jsonEncode({
-            'paciente_id': pacienteId,
-            'sistole': sistole,
-            'diastole': diastole,
-            'ritmoCardiaco': ritmoCardiaco,
-            'fecha_registro': fechaRegistro,
-          }),
-        ),
-      );
-
-      final HttpClientResponse response = await request.close().timeout(
-        const Duration(seconds: 8),
-      );
+      // Usamos el paquete http que es más robusto que HttpClient manual
+      final response = await http
+          .post(
+            url,
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode({
+              'paciente_id': pacienteId,
+              'sistole': sistole,
+              'diastole': diastole,
+              'ritmoCardiaco': ritmoCardiaco,
+              'fecha_registro':
+                  fechaRegistro, // Asegúrate de que coincida con el controller
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
+        print('Sincronización exitosa: ${response.body}');
         return true;
+      } else {
+        print('Error Backend (${response.statusCode}): ${response.body}');
+        return false;
       }
-
-      final String responseBody = await response.transform(utf8.decoder).join();
-      print(
-        'No se pudo sincronizar con el backend. '
-        'Status: ${response.statusCode}, Response: $responseBody',
-      );
-      return false;
     } catch (e) {
-      print('Error al sincronizar toma de tensión: $e');
+      print('Error de conexión al sincronizar: $e');
       return false;
-    } finally {
-      client.close(force: true);
     }
   }
 
@@ -289,7 +282,8 @@ class DatabaseService {
         );
       }
 
-      final int remaining = Sqflite.firstIntValue(
+      final int remaining =
+          Sqflite.firstIntValue(
             await db.rawQuery('SELECT COUNT(*) FROM PendingSyncTensionData'),
           ) ??
           0;
