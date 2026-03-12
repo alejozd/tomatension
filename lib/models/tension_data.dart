@@ -1,5 +1,15 @@
+import 'package:flutter/material.dart';
+
+enum TensionStatus {
+  normal,
+  elevated,
+  hypertension1,
+  hypertension2,
+  crisis,
+}
+
 class TensionData {
-  int? id; // El ID puede ser nulo antes de insertarse en la base de datos
+  int? id;
   int sistole;
   int diastole;
   int ritmoCardiaco;
@@ -13,111 +23,103 @@ class TensionData {
     required this.fechaHora,
   });
 
-  // Convierte un objeto TensionData en un Mapa. Útil para insertar en la BD.
+  TensionStatus get status {
+    if (sistole > 180 || diastole > 120) {
+      return TensionStatus.crisis;
+    } else if (sistole >= 140 || diastole >= 90) {
+      return TensionStatus.hypertension2;
+    } else if (sistole >= 130 || diastole >= 80) {
+      return TensionStatus.hypertension1;
+    } else if (sistole >= 120 && diastole < 80) {
+      return TensionStatus.elevated;
+    } else {
+      return TensionStatus.normal;
+    }
+  }
+
+  String get statusName {
+    switch (status) {
+      case TensionStatus.normal:
+        return 'Normal';
+      case TensionStatus.elevated:
+        return 'Elevada';
+      case TensionStatus.hypertension1:
+        return 'Hipertensión Nivel 1';
+      case TensionStatus.hypertension2:
+        return 'Hipertensión Nivel 2';
+      case TensionStatus.crisis:
+        return 'Crisis de Hipertensión';
+    }
+  }
+
+  Color get statusColor {
+    switch (status) {
+      case TensionStatus.normal:
+        return const Color(0xFF10B981); // Emerald 500
+      case TensionStatus.elevated:
+        return const Color(0xFFFBBF24); // Amber 400
+      case TensionStatus.hypertension1:
+        return const Color(0xFFF97316); // Orange 500
+      case TensionStatus.hypertension2:
+        return const Color(0xFFEF4444); // Red 500
+      case TensionStatus.crisis:
+        return const Color(0xFF7F1D1D); // Red 900
+    }
+  }
+
   Map<String, dynamic> toMap() {
     return {
       'id': id,
       'sistole': sistole,
       'diastole': diastole,
       'ritmoCardiaco': ritmoCardiaco,
-      'fechaHora': fechaHora
-          .toIso8601String(), // Guarda la fecha como String ISO 8601
+      'fechaHora': fechaHora.toIso8601String(),
     };
   }
 
-  // Crea un objeto TensionData desde un Mapa (leído de la base de datos).
   factory TensionData.fromMap(Map<String, dynamic> map) {
-    print('--- Intentando crear TensionData desde map: $map ---');
-
-    // ID - Intentar con 'id' (minúsculas) o 'Id' (mayúsculas)
     final dynamic rawId = map['id'] ?? map['Id'];
-    print('Raw Id: $rawId (Tipo: ${rawId.runtimeType})');
 
-    // Sistole - Intentar con 'sistole' o 'Sistole'
     int parsedSistole = 0;
     final dynamic rawSistole = map['sistole'] ?? map['Sistole'];
-    print('Raw Sistole: $rawSistole (Tipo: ${rawSistole.runtimeType})');
     if (rawSistole is int) {
       parsedSistole = rawSistole;
     } else if (rawSistole != null) {
-      try {
-        parsedSistole = int.parse(rawSistole.toString());
-      } catch (e) {
-        print(
-          'ERROR: No se pudo parsear sistole de "$rawSistole" a int. Usando 0. Error: $e',
-        );
-      }
+      parsedSistole = int.tryParse(rawSistole.toString()) ?? 0;
     }
 
-    // Diastole - Intentar con 'diastole' o 'Diastole'
     int parsedDiastole = 0;
     final dynamic rawDiastole = map['diastole'] ?? map['Diastole'];
-    print('Raw Diastole: $rawDiastole (Tipo: ${rawDiastole.runtimeType})');
     if (rawDiastole is int) {
       parsedDiastole = rawDiastole;
     } else if (rawDiastole != null) {
-      try {
-        parsedDiastole = int.parse(rawDiastole.toString());
-      } catch (e) {
-        print(
-          'ERROR: No se pudo parsear diastole de "$rawDiastole" a int. Usando 0. Error: $e',
-        );
-      }
+      parsedDiastole = int.tryParse(rawDiastole.toString()) ?? 0;
     }
 
-    // RitmoCardiaco - Intentar con 'ritmoCardiaco' o 'RitmoCardiaco'
     int parsedRitmoCardiaco = 0;
-    final dynamic rawRitmoCardiaco =
-        map['ritmoCardiaco'] ?? map['RitmoCardiaco'];
-    print(
-      'Raw RitmoCardiaco: $rawRitmoCardiaco (Tipo: ${rawRitmoCardiaco.runtimeType})',
-    );
+    final dynamic rawRitmoCardiaco = map['ritmoCardiaco'] ?? map['RitmoCardiaco'];
     if (rawRitmoCardiaco is int) {
       parsedRitmoCardiaco = rawRitmoCardiaco;
     } else if (rawRitmoCardiaco != null) {
-      try {
-        parsedRitmoCardiaco = int.parse(rawRitmoCardiaco.toString());
-      } catch (e) {
-        print(
-          'ERROR: No se pudo parsear ritmoCardiaco de "$rawRitmoCardiaco" a int. Usando 0. Error: $e',
-        );
-      }
+      parsedRitmoCardiaco = int.tryParse(rawRitmoCardiaco.toString()) ?? 0;
     }
 
-    // FechaHora - Priorizar String (ISO 8601) de Flutter DB, luego int (NET Ticks) de Xamarin
     DateTime parsedFechaHora;
-    final dynamic rawFechaHora =
-        map['fechaHora'] ?? map['FechaHora']; // Check both cases
-    print('Raw FechaHora: $rawFechaHora (Tipo: ${rawFechaHora.runtimeType})');
+    final dynamic rawFechaHora = map['fechaHora'] ?? map['FechaHora'];
     if (rawFechaHora is String) {
-      // Prioritize String (ISO 8601) from Flutter DB
       try {
         parsedFechaHora = DateTime.parse(rawFechaHora);
-        print('FechaHora convertida de String ISO: $parsedFechaHora');
       } catch (e) {
-        print(
-          'ERROR: No se pudo parsear fechaHora (String) de "$rawFechaHora" a DateTime. Usando fecha actual. Error: $e',
-        );
         parsedFechaHora = DateTime.now();
       }
     } else if (rawFechaHora is int) {
-      // Handle NET Ticks from Xamarin DB
       final int netTicks = rawFechaHora;
       const int netTicksEpochDifference = 621355968000000000;
       final int dartMicroseconds = (netTicks - netTicksEpochDifference) ~/ 10;
       parsedFechaHora = DateTime.fromMicrosecondsSinceEpoch(dartMicroseconds);
-      print('FechaHora convertida de NET Ticks: $parsedFechaHora');
     } else {
-      print(
-        'ERROR: Formato de fechaHora inesperado para "$rawFechaHora". Usando fecha actual.',
-      );
       parsedFechaHora = DateTime.now();
     }
-
-    print(
-      'Datos finalizados para TensionData: Id=$rawId, Sistole=$parsedSistole, Diastole=$parsedDiastole, RitmoCardiaco=$parsedRitmoCardiaco, FechaHora=$parsedFechaHora',
-    );
-    print('--- Fin creación TensionData ---');
 
     return TensionData(
       id: rawId as int?,

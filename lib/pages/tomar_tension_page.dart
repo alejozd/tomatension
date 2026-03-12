@@ -1,5 +1,4 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -7,6 +6,7 @@ import 'package:progress_state_button/progress_button.dart';
 
 import '../models/tension_data.dart';
 import '../services/database_service.dart';
+import '../main.dart';
 
 class TomarTensionPage extends StatefulWidget {
   const TomarTensionPage({super.key});
@@ -24,376 +24,221 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
   DateTime _selectedDateTime = DateTime.now();
   ButtonState _buttonState = ButtonState.idle;
   bool _isFormValid = false;
+  TensionData? _previewData;
 
   @override
   void initState() {
     super.initState();
-    _sistoleController.addListener(_validateForm);
-    _diastoleController.addListener(_validateForm);
-    _ritmoCardiacoController.addListener(_validateForm);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _validateForm());
+    _sistoleController.addListener(_updatePreview);
+    _diastoleController.addListener(_updatePreview);
+    _ritmoCardiacoController.addListener(_updatePreview);
   }
 
   @override
   void dispose() {
-    _sistoleController.removeListener(_validateForm);
-    _diastoleController.removeListener(_validateForm);
-    _ritmoCardiacoController.removeListener(_validateForm);
     _sistoleController.dispose();
     _diastoleController.dispose();
     _ritmoCardiacoController.dispose();
     super.dispose();
   }
 
-  void _validateForm() {
+  void _updatePreview() {
     final int? sistole = int.tryParse(_sistoleController.text.trim());
     final int? diastole = int.tryParse(_diastoleController.text.trim());
     final int? ritmo = int.tryParse(_ritmoCardiacoController.text.trim());
 
-    final bool isValid =
-        sistole != null &&
-        diastole != null &&
-        ritmo != null &&
-        sistole >= 60 &&
-        sistole <= 260 &&
-        diastole >= 40 &&
-        diastole <= 180 &&
-        ritmo >= 30 &&
-        ritmo <= 220;
-
-    if (_isFormValid != isValid) {
-      setState(() {
-        _isFormValid = isValid;
-        if (!_isFormValid && _buttonState == ButtonState.idle) {
-          _buttonState = ButtonState.fail;
-        } else if (_isFormValid && _buttonState == ButtonState.fail) {
-          _buttonState = ButtonState.idle;
-        }
-      });
-    }
-  }
-
-  Future<void> _selectDate(BuildContext context) async {
-    final DateTime? pickedDate = await showDatePicker(
-      context: context,
-      initialDate: _selectedDateTime,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2101),
-    );
-    if (pickedDate == null || pickedDate == _selectedDateTime) {
-      return;
-    }
-
     setState(() {
-      _selectedDateTime = DateTime(
-        pickedDate.year,
-        pickedDate.month,
-        pickedDate.day,
-        _selectedDateTime.hour,
-        _selectedDateTime.minute,
-      );
-    });
-  }
-
-  Future<void> _selectTime(BuildContext context) async {
-    final TimeOfDay? pickedTime = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(_selectedDateTime),
-    );
-    if (pickedTime == null) {
-      return;
-    }
-
-    setState(() {
-      _selectedDateTime = DateTime(
-        _selectedDateTime.year,
-        _selectedDateTime.month,
-        _selectedDateTime.day,
-        pickedTime.hour,
-        pickedTime.minute,
-      );
+      if (sistole != null && diastole != null && ritmo != null) {
+        _previewData = TensionData(
+          sistole: sistole,
+          diastole: diastole,
+          ritmoCardiaco: ritmo,
+          fechaHora: _selectedDateTime,
+        );
+        _isFormValid = sistole >= 60 && sistole <= 260 &&
+                       diastole >= 40 && diastole <= 180 &&
+                       ritmo >= 30 && ritmo <= 220;
+      } else {
+        _previewData = null;
+        _isFormValid = false;
+      }
     });
   }
 
   Future<void> _saveData() async {
-    if (!_isFormValid) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Por favor, revisa los valores ingresados.')));
-      }
-      return;
-    }
+    if (!_isFormValid || _previewData == null) return;
 
-    setState(() {
-      _buttonState = ButtonState.loading;
-    });
+    setState(() => _buttonState = ButtonState.loading);
 
     try {
-      final newTensionData = TensionData(
-        sistole: int.parse(_sistoleController.text.trim()),
-        diastole: int.parse(_diastoleController.text.trim()),
-        ritmoCardiaco: int.parse(_ritmoCardiacoController.text.trim()),
-        fechaHora: _selectedDateTime,
-      );
+      await _databaseService.insertTensionData(_previewData!);
+      unawaited(_databaseService.syncTensionDataWithRetry(_previewData!));
 
-      await _databaseService.insertTensionData(newTensionData);
-      unawaited(_databaseService.syncTensionDataWithRetry(newTensionData));
+      setState(() => _buttonState = ButtonState.success);
 
-      if (!mounted) {
-        return;
-      }
-
-      setState(() {
-        _buttonState = ButtonState.success;
-      });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Datos guardados exitosamente')));
-
-      _sistoleController.clear();
-      _diastoleController.clear();
-      _ritmoCardiacoController.clear();
-      setState(() {
-        _selectedDateTime = DateTime.now();
-      });
-      _validateForm();
-
-      Future.delayed(const Duration(seconds: 2), () {
+      Future.delayed(const Duration(seconds: 1), () {
         if (mounted) {
-          setState(() {
-            _buttonState = ButtonState.idle;
-          });
+          Navigator.pop(context);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Lectura guardada exitosamente')),
+          );
         }
       });
     } catch (e) {
-      if (!mounted) {
-        return;
-      }
-
-      setState(() {
-        _buttonState = ButtonState.fail;
-      });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Error al guardar datos: ${e.toString()}')));
-
-      Future.delayed(const Duration(seconds: 2), () {
-        if (mounted) {
-          setState(() {
-            _buttonState = ButtonState.idle;
-          });
-        }
-      });
+      setState(() => _buttonState = ButtonState.fail);
     }
-  }
-
-  InputDecoration _fieldDecoration({
-    required String label,
-    required String hint,
-    required String helper,
-    required String text,
-    required int min,
-    required int max,
-    required IconData icon,
-  }) {
-    final int? value = int.tryParse(text.trim());
-    final bool hasError = text.trim().isNotEmpty && (value == null || value < min || value > max);
-
-    return InputDecoration(
-      labelText: label,
-      hintText: hint,
-      helperText: helper,
-      prefixIcon: Icon(icon, color: const Color(0xFF6366F1)),
-      errorText: hasError ? 'Valor fuera de rango ($min-$max)' : null,
-      filled: true,
-      fillColor: Colors.white,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFD1D5DB)),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFD1D5DB)),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFF6366F1), width: 1.6),
-      ),
-    );
-  }
-
-  Widget _buildDateTimeField({
-    required String label,
-    required String value,
-    required IconData icon,
-    required VoidCallback onTap,
-    required String hint,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: InputDecorator(
-        decoration: InputDecoration(
-          labelText: label,
-          hintText: hint,
-          prefixIcon: Icon(icon, color: const Color(0xFF6366F1)),
-          suffixIcon: const Icon(Icons.edit_calendar_rounded, color: Color(0xFF6366F1)),
-          helperText: 'Toca el campo para editar',
-          filled: true,
-          fillColor: Colors.white,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-            borderSide: const BorderSide(color: Color(0xFFD1D5DB)),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-            borderSide: const BorderSide(color: Color(0xFFD1D5DB)),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-            borderSide: const BorderSide(color: Color(0xFF6366F1), width: 1.6),
-          ),
-        ),
-        child: Text(
-          value,
-          style: const TextStyle(
-            fontSize: 16,
-            color: Color(0xFF0F172A),
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final Map<ButtonState, Widget> stateWidgets = {
-      ButtonState.idle: const Text(
-        'Guardar lectura',
-        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-      ),
-      ButtonState.loading: const SizedBox(
-        width: 20,
-        height: 20,
-        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-      ),
-      ButtonState.success: const Text(
-        '¡Guardado!',
-        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-      ),
-      ButtonState.fail: const Text(
-        'Completa el formulario',
-        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-      ),
-    };
-
-    final Map<ButtonState, Color> stateColors = {
-      ButtonState.idle: const Color(0xFF4F46E5),
-      ButtonState.loading: Colors.blue.shade400,
-      ButtonState.success: Colors.green.shade500,
-      ButtonState.fail: Colors.grey.shade600,
-    };
-
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
-      appBar: AppBar(
-        title: const Text('Ingresar Datos de Tensión'),
-        backgroundColor: const Color(0xFF4F46E5),
-        foregroundColor: Colors.white,
-      ),
+      appBar: AppBar(title: const Text('Nueva Medición')),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(20),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildDateTimeField(
-              label: 'Fecha de la medición',
-              value: DateFormat('dd/MM/yyyy').format(_selectedDateTime),
-              icon: Icons.calendar_today_rounded,
-              hint: 'Selecciona una fecha',
-              onTap: () => _selectDate(context),
-            ),
-            const SizedBox(height: 10),
-            _buildDateTimeField(
-              label: 'Hora de la medición',
-              value: DateFormat('HH:mm').format(_selectedDateTime),
-              icon: Icons.schedule_rounded,
-              hint: 'Selecciona una hora',
-              onTap: () => _selectTime(context),
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              'Valores de la medición',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF0F172A),
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _sistoleController,
-              decoration: _fieldDecoration(
-                label: 'Sístole',
-                hint: 'Ej: 120',
-                helper: 'Rango recomendado: 60 - 260',
-                text: _sistoleController.text,
-                min: 60,
-                max: 260,
-                icon: Icons.monitor_heart,
-              ),
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _diastoleController,
-              decoration: _fieldDecoration(
-                label: 'Diástole',
-                hint: 'Ej: 80',
-                helper: 'Rango recomendado: 40 - 180',
-                text: _diastoleController.text,
-                min: 40,
-                max: 180,
-                icon: Icons.favorite_border,
-              ),
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _ritmoCardiacoController,
-              decoration: _fieldDecoration(
-                label: 'Ritmo Cardíaco',
-                hint: 'Ej: 72',
-                helper: 'Rango recomendado: 30 - 220',
-                text: _ritmoCardiacoController.text,
-                min: 30,
-                max: 220,
-                icon: Icons.favorite,
-              ),
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: ProgressButton(
-                stateWidgets: stateWidgets,
-                stateColors: stateColors,
-                onPressed: _isFormValid && _buttonState == ButtonState.idle ? _saveData : null,
-                state: _buttonState,
-                minWidth: 240,
-                maxWidth: 320,
-                height: 52,
-                radius: 14,
-              ),
+            _buildStatusPreview(),
+            const SizedBox(height: 24),
+            _buildInputFields(),
+            const SizedBox(height: 24),
+            _buildDateTimeSelectors(),
+            const SizedBox(height: 32),
+            ProgressButton(
+              stateWidgets: {
+                ButtonState.idle: const Text('GUARDAR LECTURA', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                ButtonState.loading: const CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                ButtonState.success: const Icon(Icons.check, color: Colors.white),
+                ButtonState.fail: const Text('ERROR', style: TextStyle(color: Colors.white)),
+              },
+              stateColors: {
+                ButtonState.idle: Colors.indigo,
+                ButtonState.loading: Colors.indigo.shade300,
+                ButtonState.success: Colors.green,
+                ButtonState.fail: Colors.red,
+              },
+              onPressed: _isFormValid ? _saveData : null,
+              state: _buttonState,
+              minWidth: double.infinity,
+              maxWidth: double.infinity,
+              height: 56,
+              radius: 16,
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildStatusPreview() {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 300),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: _previewData?.statusColor.withOpacity(0.1) ?? Colors.grey.shade100,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _previewData?.statusColor.withOpacity(0.5) ?? Colors.grey.shade300, width: 2),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            _previewData == null ? Icons.info_outline : Icons.favorite,
+            color: _previewData?.statusColor ?? Colors.grey,
+            size: 40,
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _previewData == null ? 'Ingresa los valores' : _previewData!.statusName,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: _previewData?.statusColor ?? Colors.grey.shade700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _previewData == null
+                    ? 'Completa el formulario para ver el análisis'
+                    : 'Basado en las guías de la AHA',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInputFields() {
+    return Column(
+      children: [
+        TextField(
+          controller: _sistoleController,
+          decoration: const InputDecoration(
+            labelText: 'Presión Sistólica (Máxima)',
+            suffixText: 'mmHg',
+            prefixIcon: Icon(Icons.arrow_upward, color: AppColors.sistole),
+          ),
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        ),
+        const SizedBox(height: 16),
+        TextField(
+          controller: _diastoleController,
+          decoration: const InputDecoration(
+            labelText: 'Presión Diastólica (Mínima)',
+            suffixText: 'mmHg',
+            prefixIcon: Icon(Icons.arrow_downward, color: AppColors.diastole),
+          ),
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        ),
+        const SizedBox(height: 16),
+        TextField(
+          controller: _ritmoCardiacoController,
+          decoration: const InputDecoration(
+            labelText: 'Pulso (Ritmo Cardíaco)',
+            suffixText: 'ppm',
+            prefixIcon: Icon(Icons.favorite, color: AppColors.ritmo),
+          ),
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDateTimeSelectors() {
+    return Row(
+      children: [
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: () async {
+              final date = await showDatePicker(context: context, initialDate: _selectedDateTime, firstDate: DateTime(2000), lastDate: DateTime.now());
+              if (date != null) setState(() => _selectedDateTime = DateTime(date.year, date.month, date.day, _selectedDateTime.hour, _selectedDateTime.minute));
+            },
+            icon: const Icon(Icons.calendar_today),
+            label: Text(DateFormat('dd/MM/yy').format(_selectedDateTime)),
+            style: OutlinedButton.styleFrom(padding: const EdgeInsets.all(16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: () async {
+              final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_selectedDateTime));
+              if (time != null) setState(() => _selectedDateTime = DateTime(_selectedDateTime.year, _selectedDateTime.month, _selectedDateTime.day, time.hour, time.minute));
+            },
+            icon: const Icon(Icons.access_time),
+            label: Text(DateFormat('HH:mm').format(_selectedDateTime)),
+            style: OutlinedButton.styleFrom(padding: const EdgeInsets.all(16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -4,6 +4,7 @@ import 'package:progress_state_button/progress_button.dart';
 
 import '../models/tension_data.dart';
 import '../services/database_service.dart';
+import '../main.dart';
 
 class VerDatosPage extends StatefulWidget {
   const VerDatosPage({super.key});
@@ -34,16 +35,14 @@ class _VerDatosPageState extends State<VerDatosPage> {
       lastDate: DateTime.now(),
     );
 
-    if (picked == null || picked == _startDate) {
-      return;
+    if (picked != null) {
+      setState(() {
+        _startDate = picked;
+        if (_startDate.isAfter(_endDate)) {
+          _endDate = _startDate;
+        }
+      });
     }
-
-    setState(() {
-      _startDate = picked;
-      if (_startDate.isAfter(_endDate)) {
-        _endDate = _startDate;
-      }
-    });
   }
 
   Future<void> _selectEndDate(BuildContext context) async {
@@ -54,13 +53,11 @@ class _VerDatosPageState extends State<VerDatosPage> {
       lastDate: DateTime.now(),
     );
 
-    if (picked == null || picked == _endDate) {
-      return;
+    if (picked != null) {
+      setState(() {
+        _endDate = picked;
+      });
     }
-
-    setState(() {
-      _endDate = picked;
-    });
   }
 
   void _applyQuickRange(int days) {
@@ -72,28 +69,6 @@ class _VerDatosPageState extends State<VerDatosPage> {
   }
 
   Future<void> _filterData() async {
-    if (_startDate.isAfter(_endDate)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('La fecha de inicio no puede ser posterior a la fecha fin.'),
-        ),
-      );
-
-      if (mounted) {
-        setState(() {
-          _filterButtonState = ButtonState.fail;
-        });
-        Future.delayed(const Duration(seconds: 2), () {
-          if (mounted) {
-            setState(() {
-              _filterButtonState = ButtonState.idle;
-            });
-          }
-        });
-      }
-      return;
-    }
-
     setState(() {
       _filterButtonState = ButtonState.loading;
       _tensionDataList = _databaseService.getTensionDataByDateRange(_startDate, _endDate);
@@ -105,155 +80,68 @@ class _VerDatosPageState extends State<VerDatosPage> {
         setState(() {
           _filterButtonState = ButtonState.success;
         });
+        Future.delayed(const Duration(seconds: 1), () {
+          if (mounted) setState(() => _filterButtonState = ButtonState.idle);
+        });
       }
     } catch (e) {
       if (mounted) {
         setState(() {
           _filterButtonState = ButtonState.fail;
         });
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Error al filtrar datos: $e')));
       }
-    } finally {
-      Future.delayed(const Duration(seconds: 2), () {
-        if (mounted) {
-          setState(() {
-            _filterButtonState = ButtonState.idle;
-          });
-        }
-      });
     }
   }
 
-  Widget _buildDateSelector({
-    required String label,
-    required DateTime date,
-    required VoidCallback onTap,
-  }) {
-    return Expanded(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Ink(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFFDDE3EC)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Color(0xFF64748B),
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Row(
-                children: [
-                  const Icon(Icons.event, size: 16, color: Color(0xFF4F46E5)),
-                  const SizedBox(width: 6),
-                  Text(
-                    DateFormat('dd/MM/yyyy').format(date),
-                    style: const TextStyle(
-                      fontSize: 14,
-                      color: Color(0xFF0F172A),
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildReadingCard(TensionData data) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x120F172A),
-            blurRadius: 10,
-            offset: Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE0E7FF),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  DateFormat('dd/MM/yyyy · HH:mm').format(data.fechaHora),
-                  style: const TextStyle(
-                    color: Color(0xFF3730A3),
-                    fontWeight: FontWeight.w600,
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              _metricTile('Sístole', data.sistole.toString(), const Color(0xFF3B82F6)),
-              const SizedBox(width: 8),
-              _metricTile('Diástole', data.diastole.toString(), const Color(0xFF22C55E)),
-              const SizedBox(width: 8),
-              _metricTile('Ritmo', data.ritmoCardiaco.toString(), const Color(0xFFEF4444)),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _metricTile(String label, String value, Color color) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.10),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      clipBehavior: Clip.antiAlias,
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 11,
-                color: Color(0xFF475569),
-                fontWeight: FontWeight.w600,
-              ),
+            Container(
+              width: 8,
+              color: data.statusColor,
             ),
-            const SizedBox(height: 4),
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 22,
-                color: color,
-                fontWeight: FontWeight.w700,
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          DateFormat('dd MMM yyyy · HH:mm').format(data.fechaHora),
+                          style: TextStyle(color: Colors.grey.shade600, fontSize: 12, fontWeight: FontWeight.w500),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: data.statusColor.withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            data.statusName,
+                            style: TextStyle(color: data.statusColor, fontSize: 10, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: [
+                        _valueItem('SÍSTOLE', data.sistole.toString(), AppColors.sistole),
+                        _valueItem('DIÁSTOLE', data.diastole.toString(), AppColors.diastole),
+                        _valueItem('PULSO', data.ritmoCardiaco.toString(), AppColors.ritmo),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -262,78 +150,66 @@ class _VerDatosPageState extends State<VerDatosPage> {
     );
   }
 
+  Widget _valueItem(String label, String value, Color color) {
+    return Column(
+      children: [
+        Text(label, style: const TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 4),
+        Text(value, style: TextStyle(fontSize: 22, color: color, fontWeight: FontWeight.bold)),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
-      appBar: AppBar(
-        title: const Text('Ver Datos'),
-        backgroundColor: const Color(0xFF4F46E5),
-        foregroundColor: Colors.white,
-      ),
+      appBar: AppBar(title: const Text('Historial de Lecturas')),
       body: Column(
         children: [
           Container(
-            margin: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-            ),
+            padding: const EdgeInsets.all(16),
+            color: Colors.indigo.shade50,
             child: Column(
               children: [
                 Row(
                   children: [
-                    _buildDateSelector(
-                      label: 'Fecha inicio',
-                      date: _startDate,
-                      onTap: () => _selectStartDate(context),
-                    ),
+                    _dateBox('Desde', _startDate, () => _selectStartDate(context)),
                     const SizedBox(width: 8),
-                    _buildDateSelector(
-                      label: 'Fecha fin',
-                      date: _endDate,
-                      onTap: () => _selectEndDate(context),
-                    ),
+                    _dateBox('Hasta', _endDate, () => _selectEndDate(context)),
                     const SizedBox(width: 8),
                     ProgressButton(
                       stateWidgets: {
-                        ButtonState.idle: const Text(
-                          'OK',
-                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-                        ),
-                        ButtonState.loading: const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        ),
+                        ButtonState.idle: const Icon(Icons.search, color: Colors.white),
+                        ButtonState.loading: const CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                         ButtonState.success: const Icon(Icons.check, color: Colors.white),
                         ButtonState.fail: const Icon(Icons.close, color: Colors.white),
                       },
                       stateColors: {
-                        ButtonState.idle: const Color(0xFF4F46E5),
-                        ButtonState.loading: Colors.blue.shade400,
-                        ButtonState.success: Colors.green.shade500,
-                        ButtonState.fail: Colors.red.shade400,
+                        ButtonState.idle: Colors.indigo,
+                        ButtonState.loading: Colors.indigo.shade300,
+                        ButtonState.success: Colors.green,
+                        ButtonState.fail: Colors.red,
                       },
                       onPressed: _filterData,
                       state: _filterButtonState,
-                      minWidth: 62,
-                      maxWidth: 62,
-                      height: 52,
-                      radius: 14,
+                      minWidth: 50,
+                      maxWidth: 50,
+                      height: 50,
+                      radius: 12,
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    OutlinedButton(onPressed: () => _applyQuickRange(7), child: const Text('7 días')),
-                    OutlinedButton(onPressed: () => _applyQuickRange(30), child: const Text('30 días')),
-                    OutlinedButton(onPressed: () => _applyQuickRange(90), child: const Text('90 días')),
-                  ],
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [7, 30, 90].map((days) => Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: ActionChip(
+                      label: Text('$days días'),
+                      onPressed: () => _applyQuickRange(days),
+                      backgroundColor: Colors.white,
+                    ),
+                  )).toList(),
                 ),
               ],
             ),
@@ -342,42 +218,44 @@ class _VerDatosPageState extends State<VerDatosPage> {
             child: FutureBuilder<List<TensionData>>(
               future: _tensionDataList,
               builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator());
-                }
+                if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
+                if (snapshot.hasError) return const Center(child: Text('Error al cargar datos'));
+                final items = snapshot.data?.reversed.toList() ?? [];
+                if (items.isEmpty) return const Center(child: Text('No hay registros en este periodo'));
 
-                if (snapshot.hasError) {
-                  return Center(
-                    child: Text(
-                      'Error: ${snapshot.error}',
-                      style: const TextStyle(color: Colors.redAccent),
-                    ),
-                  );
-                }
-
-                final items = snapshot.data ?? [];
-                if (items.isEmpty) {
-                  return const Center(
-                    child: Text(
-                      'No hay datos registrados para este rango.',
-                      style: TextStyle(color: Color(0xFF64748B), fontSize: 15),
-                    ),
-                  );
-                }
-
-                return RefreshIndicator(
-                  onRefresh: _filterData,
-                  child: ListView.builder(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
-                    itemCount: items.length,
-                    itemBuilder: (context, index) => _buildReadingCard(items[index]),
-                  ),
+                return ListView.builder(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: items.length,
+                  itemBuilder: (context, index) => _buildReadingCard(items[index]),
                 );
               },
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _dateBox(String label, DateTime date, VoidCallback onTap) {
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.indigo.shade100),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+              const SizedBox(height: 4),
+              Text(DateFormat('dd/MM/yyyy').format(date), style: const TextStyle(fontWeight: FontWeight.bold)),
+            ],
+          ),
+        ),
       ),
     );
   }
