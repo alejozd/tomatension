@@ -49,6 +49,12 @@ coverage/
 # Packages
 lib/generated_plugin_registrant.dart
 
+# Secretos locales (no versionar): copia api_secrets.example.dart -> api_secrets.dart
+lib/config/api_secrets.dart
+
+# Índice local de CodeGraph
+.codegraph/
+
 # Archivos temporales
 *.tmp
 *.temp

@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:flutter/foundation.dart';
+import '../config/api_secrets.dart';
 import '../models/tension_data.dart';
 
 class DatabaseService {
@@ -69,14 +69,14 @@ class DatabaseService {
   Future<void> migrateDataFromExternalDb(String externalDbPath) async {
     Database? externalDb;
     try {
-      print('Intentando migrar datos desde: $externalDbPath');
+      debugPrint('Intentando migrar datos desde: $externalDbPath');
       externalDb = await openReadOnlyDatabase(externalDbPath);
-      print('Base de datos externa abierta exitosamente.');
+      debugPrint('Base de datos externa abierta exitosamente.');
 
       final List<Map<String, dynamic>> xamarinRecords = await externalDb.query(
         'TensionData',
       );
-      print(
+      debugPrint(
         'Se encontraron ${xamarinRecords.length} registros en la base de datos externa.',
       );
 
@@ -91,25 +91,25 @@ class DatabaseService {
                 tensionData.toMap(),
                 conflictAlgorithm: ConflictAlgorithm.replace,
               );
-              print(
+              debugPrint(
                 'Registro migrado: ${tensionData.fechaHora} - ${tensionData.sistole}/${tensionData.diastole}',
               );
             } catch (e) {
-              print('ERROR al migrar un registro: $record. Error: $e');
+              debugPrint('ERROR al migrar un registro: $record. Error: $e');
             }
           }
         });
-        print('Todos los registros migrados a la base de datos de Flutter.');
+        debugPrint('Todos los registros migrados a la base de datos de Flutter.');
       }
     } catch (e) {
-      print(
+      debugPrint(
         'ERROR durante la migración de datos desde la base de datos externa: $e',
       );
       rethrow;
     } finally {
       if (externalDb != null && externalDb.isOpen) {
         await externalDb.close();
-        print('Base de datos externa cerrada.');
+        debugPrint('Base de datos externa cerrada.');
       }
     }
   }
@@ -178,6 +178,7 @@ class DatabaseService {
             headers: {
               'Content-Type': 'application/json',
               'Accept': 'application/json',
+              if (tomaTensionApiKey.isNotEmpty) 'x-api-key': tomaTensionApiKey,
             },
             body: jsonEncode({
               'paciente_id': pacienteId,
@@ -191,14 +192,14 @@ class DatabaseService {
           .timeout(const Duration(seconds: 10));
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
-        print('Sincronización exitosa: ${response.body}');
+        debugPrint('Sincronización exitosa: ${response.body}');
         return true;
       } else {
-        print('Error Backend (${response.statusCode}): ${response.body}');
+        debugPrint('Error Backend (${response.statusCode}): ${response.body}');
         return false;
       }
     } catch (e) {
-      print('Error de conexión al sincronizar: $e');
+      debugPrint('Error de conexión al sincronizar: $e');
       return false;
     }
   }
@@ -227,7 +228,7 @@ class DatabaseService {
     }
 
     if (_retryAttemptsInCurrentCycle >= _maxRetryAttempts) {
-      print(
+      debugPrint(
         'Se alcanzó el límite de $_maxRetryAttempts reintentos automáticos. '
         'Se esperará al siguiente guardado para reanudar la sincronización.',
       );
@@ -240,6 +241,8 @@ class DatabaseService {
       unawaited(_retryPendingSyncQueue());
     });
   }
+
+  Future<void> retryPendingSyncOnStartup() => _retryPendingSyncQueue();
 
   Future<void> _retryPendingSyncQueue() async {
     if (_isRetryInProgress) {

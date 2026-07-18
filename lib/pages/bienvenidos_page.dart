@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../services/database_service.dart';
 import 'exportar_datos_page.dart';
 import 'tomar_tension_page.dart';
 import 'ver_datos_page.dart';
@@ -20,6 +23,15 @@ class _BienvenidosPageState extends State<BienvenidosPage> {
   void initState() {
     super.initState();
     _loadAppVersion();
+    unawaited(_retryPendingSyncSafely());
+  }
+
+  Future<void> _retryPendingSyncSafely() async {
+    try {
+      await DatabaseService().retryPendingSyncOnStartup();
+    } catch (_) {
+      // Se reintentará con el siguiente guardado; no debe afectar el arranque.
+    }
   }
 
   Future<void> _loadAppVersion() async {
