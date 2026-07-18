@@ -116,6 +116,28 @@ class _ExportarDatosPageState extends State<ExportarDatosPage> {
     }
   }
 
+  Future<bool> _isValidBackup(File file) async {
+    Database? testDb;
+    try {
+      testDb = await openReadOnlyDatabase(file.path);
+      final tables = await testDb.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='TensionData'",
+      );
+      if (tables.isEmpty) return false;
+
+      final columns = await testDb.rawQuery('PRAGMA table_info(TensionData)');
+      final columnNames = columns.map((c) => c['name'] as String).toSet();
+      const requiredColumns = {'sistole', 'diastole', 'ritmoCardiaco', 'fechaHora'};
+      return columnNames.containsAll(requiredColumns);
+    } catch (e) {
+      return false;
+    } finally {
+      if (testDb != null && testDb.isOpen) {
+        await testDb.close();
+      }
+    }
+  }
+
   Future<void> _restoreDatabase() async {
     try {
       final result = await FilePicker.platform.pickFiles(type: FileType.any);
@@ -123,6 +145,13 @@ class _ExportarDatosPageState extends State<ExportarDatosPage> {
 
       final backupFile = File(result.files.single.path!);
 
+      final bool isValid = await _isValidBackup(backupFile);
+      if (!isValid) {
+        _showMessage('El archivo seleccionado no es una copia de seguridad válida de TomaTension.');
+        return;
+      }
+
+      if (!mounted) return;
       final bool? confirm = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(

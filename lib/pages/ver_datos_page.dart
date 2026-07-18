@@ -5,6 +5,7 @@ import 'package:progress_state_button/progress_button.dart';
 import '../models/tension_data.dart';
 import '../services/database_service.dart';
 import '../main.dart';
+import 'tomar_tension_page.dart';
 
 class VerDatosPage extends StatefulWidget {
   const VerDatosPage({super.key});
@@ -93,58 +94,119 @@ class _VerDatosPageState extends State<VerDatosPage> {
     }
   }
 
+  Future<bool> _confirmDelete() async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Eliminar lectura'),
+        content: const Text('¿Seguro que deseas eliminar este registro? Esta acción no se puede deshacer.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('CANCELAR')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('ELIMINAR'),
+          ),
+        ],
+      ),
+    );
+    return confirmed ?? false;
+  }
+
+  Future<void> _deleteReading(TensionData data) async {
+    if (data.id != null) {
+      await _databaseService.deleteTensionData(data.id!);
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Registro eliminado')),
+      );
+    }
+    _filterData();
+  }
+
+  Future<void> _editReading(TensionData data) async {
+    final bool? updated = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (context) => TomarTensionPage(editingData: data)),
+    );
+    if (updated == true) {
+      _filterData();
+    }
+  }
+
   Widget _buildReadingCard(TensionData data) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      clipBehavior: Clip.antiAlias,
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              width: 8,
-              color: data.statusColor,
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          DateFormat('dd MMM yyyy · HH:mm').format(data.fechaHora),
-                          style: TextStyle(color: Colors.grey.shade600, fontSize: 12, fontWeight: FontWeight.w500),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: data.statusColor.withOpacity(0.1),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            data.statusName,
-                            style: TextStyle(color: data.statusColor, fontSize: 10, fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        _valueItem('SÍSTOLE', data.sistole.toString(), AppColors.sistole),
-                        _valueItem('DIÁSTOLE', data.diastole.toString(), AppColors.diastole),
-                        _valueItem('PULSO', data.ritmoCardiaco.toString(), AppColors.ritmo),
-                      ],
-                    ),
-                  ],
+    return Dismissible(
+      key: ValueKey(data.id),
+      direction: DismissDirection.endToStart,
+      confirmDismiss: (_) => _confirmDelete(),
+      onDismissed: (_) => _deleteReading(data),
+      background: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        alignment: Alignment.centerRight,
+        decoration: BoxDecoration(
+          color: Colors.red.shade400,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: const Icon(Icons.delete, color: Colors.white),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _editReading(data),
+        child: Card(
+          margin: const EdgeInsets.only(bottom: 12),
+          clipBehavior: Clip.antiAlias,
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  width: 8,
+                  color: data.statusColor,
                 ),
-              ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              DateFormat('dd MMM yyyy · HH:mm').format(data.fechaHora),
+                              style: TextStyle(color: Colors.grey.shade600, fontSize: 12, fontWeight: FontWeight.w500),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: data.statusColor.withOpacity(0.1),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                data.statusName,
+                                style: TextStyle(color: data.statusColor, fontSize: 10, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceAround,
+                          children: [
+                            _valueItem('SÍSTOLE', data.sistole.toString(), AppColors.sistole),
+                            _valueItem('DIÁSTOLE', data.diastole.toString(), AppColors.diastole),
+                            _valueItem('PULSO', data.ritmoCardiaco.toString(), AppColors.ritmo),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -221,12 +283,26 @@ class _VerDatosPageState extends State<VerDatosPage> {
                 if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
                 if (snapshot.hasError) return const Center(child: Text('Error al cargar datos'));
                 final items = snapshot.data?.reversed.toList() ?? [];
-                if (items.isEmpty) return const Center(child: Text('No hay registros en este periodo'));
 
-                return ListView.builder(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: items.length,
-                  itemBuilder: (context, index) => _buildReadingCard(items[index]),
+                if (items.isEmpty) {
+                  return RefreshIndicator(
+                    onRefresh: _filterData,
+                    child: ListView(
+                      children: const [
+                        SizedBox(height: 120),
+                        Center(child: Text('No hay registros en este periodo')),
+                      ],
+                    ),
+                  );
+                }
+
+                return RefreshIndicator(
+                  onRefresh: _filterData,
+                  child: ListView.builder(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: items.length,
+                    itemBuilder: (context, index) => _buildReadingCard(items[index]),
+                  ),
                 );
               },
             ),

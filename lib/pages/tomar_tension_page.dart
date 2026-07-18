@@ -9,7 +9,9 @@ import '../services/database_service.dart';
 import '../main.dart';
 
 class TomarTensionPage extends StatefulWidget {
-  const TomarTensionPage({super.key});
+  const TomarTensionPage({super.key, this.editingData});
+
+  final TensionData? editingData;
 
   @override
   State<TomarTensionPage> createState() => _TomarTensionPageState();
@@ -24,7 +26,10 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
   DateTime _selectedDateTime = DateTime.now();
   ButtonState _buttonState = ButtonState.idle;
   bool _isFormValid = false;
+  bool _comboError = false;
   TensionData? _previewData;
+
+  bool get _isEditing => widget.editingData != null;
 
   @override
   void initState() {
@@ -32,6 +37,14 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
     _sistoleController.addListener(_updatePreview);
     _diastoleController.addListener(_updatePreview);
     _ritmoCardiacoController.addListener(_updatePreview);
+
+    final TensionData? editing = widget.editingData;
+    if (editing != null) {
+      _selectedDateTime = editing.fechaHora;
+      _sistoleController.text = editing.sistole.toString();
+      _diastoleController.text = editing.diastole.toString();
+      _ritmoCardiacoController.text = editing.ritmoCardiaco.toString();
+    }
   }
 
   @override
@@ -50,16 +63,23 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
     setState(() {
       if (sistole != null && diastole != null && ritmo != null) {
         _previewData = TensionData(
+          id: widget.editingData?.id,
           sistole: sistole,
           diastole: diastole,
           ritmoCardiaco: ritmo,
           fechaHora: _selectedDateTime,
         );
-        _isFormValid = sistole >= 60 && sistole <= 260 &&
+
+        final bool rangesOk = sistole >= 60 && sistole <= 260 &&
                        diastole >= 40 && diastole <= 180 &&
                        ritmo >= 30 && ritmo <= 220;
+        final bool comboOk = diastole < sistole;
+
+        _comboError = rangesOk && !comboOk;
+        _isFormValid = rangesOk && comboOk;
       } else {
         _previewData = null;
+        _comboError = false;
         _isFormValid = false;
       }
     });
@@ -71,28 +91,41 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
     setState(() => _buttonState = ButtonState.loading);
 
     try {
-      await _databaseService.insertTensionData(_previewData!);
-      unawaited(_databaseService.syncTensionDataWithRetry(_previewData!));
+      if (_isEditing) {
+        await _databaseService.updateTensionData(_previewData!);
+      } else {
+        await _databaseService.insertTensionData(_previewData!);
+        unawaited(_databaseService.syncTensionDataWithRetry(_previewData!));
+      }
 
       setState(() => _buttonState = ButtonState.success);
 
       Future.delayed(const Duration(seconds: 1), () {
         if (mounted) {
-          Navigator.pop(context);
+          Navigator.pop(context, true);
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Lectura guardada exitosamente')),
+            SnackBar(
+              content: Text(
+                _isEditing ? 'Lectura actualizada' : 'Lectura guardada exitosamente',
+              ),
+            ),
           );
         }
       });
     } catch (e) {
       setState(() => _buttonState = ButtonState.fail);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo guardar la lectura: $e')),
+        );
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Nueva Medición')),
+      appBar: AppBar(title: Text(_isEditing ? 'Editar Medición' : 'Nueva Medición')),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -105,7 +138,10 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
             const SizedBox(height: 32),
             ProgressButton(
               stateWidgets: {
-                ButtonState.idle: const Text('GUARDAR LECTURA', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                ButtonState.idle: Text(
+                  _isEditing ? 'GUARDAR CAMBIOS' : 'GUARDAR LECTURA',
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                ),
                 ButtonState.loading: const CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                 ButtonState.success: const Icon(Icons.check, color: Colors.white),
                 ButtonState.fail: const Text('ERROR', style: TextStyle(color: Colors.white)),
@@ -130,19 +166,30 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
   }
 
   Widget _buildStatusPreview() {
+    final bool hasError = _comboError;
+
     return AnimatedContainer(
       duration: const Duration(milliseconds: 300),
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: _previewData?.statusColor.withOpacity(0.1) ?? Colors.grey.shade100,
+        color: hasError
+            ? Colors.red.withOpacity(0.1)
+            : _previewData?.statusColor.withOpacity(0.1) ?? Colors.grey.shade100,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _previewData?.statusColor.withOpacity(0.5) ?? Colors.grey.shade300, width: 2),
+        border: Border.all(
+          color: hasError
+              ? Colors.red
+              : _previewData?.statusColor.withOpacity(0.5) ?? Colors.grey.shade300,
+          width: 2,
+        ),
       ),
       child: Row(
         children: [
           Icon(
-            _previewData == null ? Icons.info_outline : Icons.favorite,
-            color: _previewData?.statusColor ?? Colors.grey,
+            hasError
+                ? Icons.error_outline
+                : (_previewData == null ? Icons.info_outline : Icons.favorite),
+            color: hasError ? Colors.red : _previewData?.statusColor ?? Colors.grey,
             size: 40,
           ),
           const SizedBox(width: 16),
@@ -151,18 +198,22 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _previewData == null ? 'Ingresa los valores' : _previewData!.statusName,
+                  hasError
+                      ? 'Valores inválidos'
+                      : (_previewData == null ? 'Ingresa los valores' : _previewData!.statusName),
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
-                    color: _previewData?.statusColor ?? Colors.grey.shade700,
+                    color: hasError ? Colors.red : _previewData?.statusColor ?? Colors.grey.shade700,
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  _previewData == null
-                    ? 'Completa el formulario para ver el análisis'
-                    : 'Basado en las guías de la AHA',
+                  hasError
+                      ? 'La diastólica no puede ser mayor o igual que la sistólica'
+                      : (_previewData == null
+                          ? 'Completa el formulario para ver el análisis'
+                          : 'Basado en las guías de la AHA'),
                   style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                 ),
               ],
