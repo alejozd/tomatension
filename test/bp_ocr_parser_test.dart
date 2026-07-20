@@ -1,0 +1,77 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tomatension/services/bp_ocr_parser.dart';
+
+/// Bloques sintéticos que imitan la disposición real de un tensiómetro
+/// digital HomeLife: valores grandes a la izquierda, etiquetas SYS/DIA/PULSE
+/// a la derecha, y hora/fecha abajo a la izquierda (misma zona vertical que
+/// el pulso, lo que es la principal fuente de confusión a evitar).
+List<OcrTextBlock> _homeLifeDisplayBlocks({
+  String sysValue = '101',
+  String diaValue = '76',
+  String pulseValue = '58',
+}) {
+  return [
+    const OcrTextBlock(text: '>HomeLife', left: 300, top: 0, right: 900, bottom: 60),
+    OcrTextBlock(text: sysValue, left: 550, top: 200, right: 950, bottom: 460),
+    const OcrTextBlock(text: 'SYS', left: 1000, top: 280, right: 1150, bottom: 350),
+    const OcrTextBlock(text: 'mmHg', left: 1000, top: 350, right: 1150, bottom: 400),
+    const OcrTextBlock(text: 'mmHg', left: 600, top: 480, right: 750, bottom: 540),
+    OcrTextBlock(text: diaValue, left: 700, top: 560, right: 900, bottom: 820),
+    const OcrTextBlock(text: 'DIA', left: 1000, top: 620, right: 1150, bottom: 690),
+    const OcrTextBlock(text: 'mmHg', left: 1000, top: 690, right: 1150, bottom: 740),
+    const OcrTextBlock(text: '9:18', left: 280, top: 850, right: 520, bottom: 930),
+    const OcrTextBlock(text: 'AM', left: 520, top: 850, right: 560, bottom: 880),
+    OcrTextBlock(text: pulseValue, left: 750, top: 850, right: 950, bottom: 1050),
+    const OcrTextBlock(text: 'PULSE', left: 1000, top: 900, right: 1150, bottom: 970),
+    const OcrTextBlock(text: '/min', left: 1000, top: 970, right: 1150, bottom: 1020),
+    const OcrTextBlock(text: '7', left: 280, top: 930, right: 330, bottom: 1020),
+    const OcrTextBlock(text: '19', left: 330, top: 930, right: 420, bottom: 1020),
+  ];
+}
+
+void main() {
+  group('parseBloodPressureReading', () {
+    test('extrae sistole, diastole y pulso de la pantalla del tensiómetro', () {
+      final reading = parseBloodPressureReading(_homeLifeDisplayBlocks());
+
+      expect(reading.sistole, 101);
+      expect(reading.diastole, 76);
+      expect(reading.ritmoCardiaco, 58);
+      expect(reading.isComplete, isTrue);
+    });
+
+    test('no confunde la fecha ("19") con el pulso', () {
+      final reading = parseBloodPressureReading(_homeLifeDisplayBlocks());
+
+      expect(reading.ritmoCardiaco, isNot(19));
+    });
+
+    test('normaliza dígitos confundidos con letras (O -> 0, l -> 1)', () {
+      final reading = parseBloodPressureReading(
+        _homeLifeDisplayBlocks(sysValue: 'l0l', diaValue: '76', pulseValue: '58'),
+      );
+
+      expect(reading.sistole, 101);
+    });
+
+    test('deja el valor en null si no se detecta su etiqueta', () {
+      final blocks = _homeLifeDisplayBlocks()
+          .where((b) => b.text != 'PULSE')
+          .toList();
+
+      final reading = parseBloodPressureReading(blocks);
+
+      expect(reading.sistole, 101);
+      expect(reading.diastole, 76);
+      expect(reading.ritmoCardiaco, isNull);
+      expect(reading.isComplete, isFalse);
+    });
+
+    test('lista vacía produce una lectura vacía', () {
+      final reading = parseBloodPressureReading(const []);
+
+      expect(reading.isEmpty, isTrue);
+      expect(reading.isComplete, isFalse);
+    });
+  });
+}

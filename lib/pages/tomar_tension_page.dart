@@ -6,6 +6,7 @@ import 'package:progress_state_button/progress_button.dart';
 
 import '../models/tension_data.dart';
 import '../services/database_service.dart';
+import '../services/ocr_service.dart';
 import '../main.dart';
 
 class TomarTensionPage extends StatefulWidget {
@@ -22,11 +23,13 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
   final _diastoleController = TextEditingController();
   final _ritmoCardiacoController = TextEditingController();
   final DatabaseService _databaseService = DatabaseService();
+  final OcrService _ocrService = OcrService();
 
   DateTime _selectedDateTime = DateTime.now();
   ButtonState _buttonState = ButtonState.idle;
   bool _isFormValid = false;
   bool _comboError = false;
+  bool _isScanning = false;
   TensionData? _previewData;
 
   bool get _isEditing => widget.editingData != null;
@@ -52,7 +55,51 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
     _sistoleController.dispose();
     _diastoleController.dispose();
     _ritmoCardiacoController.dispose();
+    _ocrService.dispose();
     super.dispose();
+  }
+
+  Future<void> _scanFromCamera() async {
+    setState(() => _isScanning = true);
+
+    try {
+      final reading = await _ocrService.captureAndRecognize();
+      if (!mounted) return;
+
+      if (reading == null) {
+        // El usuario cerró la cámara sin tomar foto.
+        return;
+      }
+
+      if (reading.sistole != null) {
+        _sistoleController.text = reading.sistole.toString();
+      }
+      if (reading.diastole != null) {
+        _diastoleController.text = reading.diastole.toString();
+      }
+      if (reading.ritmoCardiaco != null) {
+        _ritmoCardiacoController.text = reading.ritmoCardiaco.toString();
+      }
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            reading.isComplete
+                ? 'Datos detectados. Revísalos antes de guardar.'
+                : reading.isEmpty
+                    ? 'No se pudo leer la pantalla. Ingresa los valores manualmente.'
+                    : 'Solo se detectaron algunos valores. Completa o corrige los que falten.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo leer la foto: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _isScanning = false);
+    }
   }
 
   void _updatePreview() {
@@ -125,7 +172,22 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(_isEditing ? 'Editar Medición' : 'Nueva Medición')),
+      appBar: AppBar(
+        title: Text(_isEditing ? 'Editar Medición' : 'Nueva Medición'),
+        actions: [
+          IconButton(
+            icon: _isScanning
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                : const Icon(Icons.camera_alt),
+            tooltip: 'Escanear tensiómetro',
+            onPressed: _isScanning ? null : _scanFromCamera,
+          ),
+        ],
+      ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Column(
