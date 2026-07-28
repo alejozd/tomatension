@@ -73,5 +73,30 @@ void main() {
       expect(reading.isEmpty, isTrue);
       expect(reading.isComplete, isFalse);
     });
+
+    test(
+        'si el OCR solo reconoce un número válido, no lo repite en los '
+        'demás campos (deben quedar en null)', () {
+      // Simula el caso real: el dígito de 7 segmentos de "76" y "58" se
+      // reconoce como texto que no matchea el regex numérico (p. ej. "S8",
+      // "5B"), así que numericBlocks solo contiene el valor de sistole.
+      final blocks = _homeLifeDisplayBlocks()
+          .map((b) => b.text == '76' || b.text == '58'
+              ? OcrTextBlock(
+                  text: 'X',
+                  left: b.left,
+                  top: b.top,
+                  right: b.right,
+                  bottom: b.bottom,
+                )
+              : b)
+          .toList();
+
+      final reading = parseBloodPressureReading(blocks);
+
+      expect(reading.sistole, 101);
+      expect(reading.diastole, isNull);
+      expect(reading.ritmoCardiaco, isNull);
+    });
   });
 }
