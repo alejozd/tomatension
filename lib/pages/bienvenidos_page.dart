@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../models/paciente.dart';
 import '../services/database_service.dart';
+import '../services/paciente_preference_service.dart';
 import 'exportar_datos_page.dart';
+import 'seleccionar_paciente_page.dart';
 import 'tomar_tension_page.dart';
 import 'ver_datos_page.dart';
 import 'ver_grafico_page.dart';
@@ -17,13 +20,35 @@ class BienvenidosPage extends StatefulWidget {
 }
 
 class _BienvenidosPageState extends State<BienvenidosPage> {
+  final PacientePreferenceService _preferenceService =
+      PacientePreferenceService();
   String _appVersion = '';
+  Paciente? _pacienteActivo;
 
   @override
   void initState() {
     super.initState();
     _loadAppVersion();
+    _loadPacienteActivo();
     unawaited(_retryPendingSyncSafely());
+  }
+
+  Future<void> _loadPacienteActivo() async {
+    final paciente = await _preferenceService.getPacienteActivo();
+    if (mounted) {
+      setState(() => _pacienteActivo = paciente);
+    }
+  }
+
+  Future<void> _cambiarPaciente() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) =>
+            const SeleccionarPacientePage(esCambioDePaciente: true),
+      ),
+    );
+    await _loadPacienteActivo();
   }
 
   Future<void> _retryPendingSyncSafely() async {
@@ -115,6 +140,16 @@ class _BienvenidosPageState extends State<BienvenidosPage> {
         title: const Text('Toma Tensión'),
         backgroundColor: const Color(0xFF4F46E5),
         foregroundColor: Colors.white,
+        actions: [
+          TextButton.icon(
+            onPressed: _cambiarPaciente,
+            icon: const Icon(Icons.person, color: Colors.white),
+            label: Text(
+              _pacienteActivo?.nombre ?? '...',
+              style: const TextStyle(color: Colors.white),
+            ),
+          ),
+        ],
       ),
       body: Center(
         child: SingleChildScrollView(

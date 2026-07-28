@@ -4,9 +4,11 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:progress_state_button/progress_button.dart';
 
+import '../models/paciente.dart';
 import '../models/tension_data.dart';
 import '../services/database_service.dart';
 import '../services/ocr_service.dart';
+import '../services/paciente_preference_service.dart';
 import '../main.dart';
 
 class TomarTensionPage extends StatefulWidget {
@@ -24,6 +26,8 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
   final _ritmoCardiacoController = TextEditingController();
   final DatabaseService _databaseService = DatabaseService();
   final OcrService _ocrService = OcrService();
+  final PacientePreferenceService _pacientePreferenceService =
+      PacientePreferenceService();
 
   DateTime _selectedDateTime = DateTime.now();
   ButtonState _buttonState = ButtonState.idle;
@@ -142,7 +146,14 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
         await _databaseService.updateTensionData(_previewData!);
       } else {
         await _databaseService.insertTensionData(_previewData!);
-        unawaited(_databaseService.syncTensionDataWithRetry(_previewData!));
+        final pacienteActivo =
+            await _pacientePreferenceService.getPacienteActivo();
+        unawaited(
+          _databaseService.syncTensionDataWithRetry(
+            _previewData!,
+            pacienteId: pacienteActivo?.id ?? pacientesDisponibles.first.id,
+          ),
+        );
       }
 
       setState(() => _buttonState = ButtonState.success);

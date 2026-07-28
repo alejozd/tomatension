@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'dart:async';
+import '../services/paciente_preference_service.dart';
 import 'bienvenidos_page.dart';
+import 'seleccionar_paciente_page.dart';
 
 class SplashPage extends StatefulWidget {
   const SplashPage({super.key});
@@ -10,6 +12,9 @@ class SplashPage extends StatefulWidget {
 }
 
 class _SplashPageState extends State<SplashPage> {
+  final PacientePreferenceService _preferenceService =
+      PacientePreferenceService();
+
   @override
   void initState() {
     super.initState();
@@ -17,12 +22,18 @@ class _SplashPageState extends State<SplashPage> {
   }
 
   _navigateToHome() async {
-    await Future.delayed(const Duration(seconds: 3), () {});
+    final pacienteFuture = _preferenceService.getPacienteActivo();
+    await Future.delayed(const Duration(seconds: 3));
+    final pacienteActivo = await pacienteFuture;
 
     if (mounted) {
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (context) => const BienvenidosPage()),
+        MaterialPageRoute(
+          builder: (context) => pacienteActivo == null
+              ? const SeleccionarPacientePage()
+              : const BienvenidosPage(),
+        ),
       );
     }
   }

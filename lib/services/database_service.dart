@@ -136,7 +136,7 @@ class DatabaseService {
 
   Future<void> syncTensionDataWithRetry(
     TensionData data, {
-    int pacienteId = 1,
+    required int pacienteId,
   }) async {
     final bool synced = await _sendSyncRequest(
       pacienteId: pacienteId,
