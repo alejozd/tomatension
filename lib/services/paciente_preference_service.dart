@@ -18,6 +18,12 @@ class PacientePreferenceService {
     return null;
   }
 
+  /// Igual que [getPacienteActivo], pero si no hay ninguno elegido devuelve
+  /// el primero de la lista (para no dejar lecturas sin paciente).
+  Future<Paciente> getPacienteActivoOrDefault() async {
+    return await getPacienteActivo() ?? pacientesDisponibles.first;
+  }
+
   Future<void> setPacienteActivo(int pacienteId) async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_keyPacienteId, pacienteId);

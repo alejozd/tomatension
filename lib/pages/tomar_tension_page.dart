@@ -4,12 +4,12 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:progress_state_button/progress_button.dart';
 
-import '../models/paciente.dart';
 import '../models/tension_data.dart';
 import '../services/database_service.dart';
 import '../services/ocr_service.dart';
 import '../services/paciente_preference_service.dart';
-import '../main.dart';
+import '../services/sync_service.dart';
+import '../theme/app_theme.dart';
 
 class TomarTensionPage extends StatefulWidget {
   const TomarTensionPage({super.key, this.editingData});
@@ -115,6 +115,8 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
       if (sistole != null && diastole != null && ritmo != null) {
         _previewData = TensionData(
           id: widget.editingData?.id,
+          pacienteId: widget.editingData?.pacienteId,
+          clientUuid: widget.editingData?.clientUuid,
           sistole: sistole,
           diastole: diastole,
           ritmoCardiaco: ritmo,
@@ -141,43 +143,76 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
 
     setState(() => _buttonState = ButtonState.loading);
 
+    // La fecha se toma al guardar: si el usuario la cambió después de
+    // escribir los valores, _previewData todavía tiene la anterior.
+    final TensionData lectura = _previewData!.copyWith(fechaHora: _selectedDateTime);
+
     try {
-      if (_isEditing) {
-        await _databaseService.updateTensionData(_previewData!);
+      final TensionData? editing = widget.editingData;
+      if (editing != null) {
+        await _databaseService.updateTensionData(lectura);
+        unawaited(SyncService.instance.enqueueUpsert(
+          lectura,
+          fechaAnterior: editing.fechaHora,
+        ));
       } else {
-        await _databaseService.insertTensionData(_previewData!);
-        final pacienteActivo =
-            await _pacientePreferenceService.getPacienteActivo();
-        unawaited(
-          _databaseService.syncTensionDataWithRetry(
-            _previewData!,
-            pacienteId: pacienteActivo?.id ?? pacientesDisponibles.first.id,
-          ),
+        final paciente = await _pacientePreferenceService.getPacienteActivoOrDefault();
+        final TensionData guardada = await _databaseService.insertTensionData(
+          lectura.copyWith(pacienteId: paciente.id),
         );
+        unawaited(SyncService.instance.enqueueUpsert(guardada));
       }
 
+      if (!mounted) return;
       setState(() => _buttonState = ButtonState.success);
 
-      Future.delayed(const Duration(seconds: 1), () {
-        if (mounted) {
-          Navigator.pop(context, true);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                _isEditing ? 'Lectura actualizada' : 'Lectura guardada exitosamente',
-              ),
-            ),
-          );
-        }
-      });
-    } catch (e) {
-      setState(() => _buttonState = ButtonState.fail);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('No se pudo guardar la lectura: $e')),
-        );
+      if (lectura.isCrisis) {
+        await _showCrisisWarning();
+        if (!mounted) return;
+      } else {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        if (!mounted) return;
       }
+
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.pop(context, true);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(_isEditing ? 'Lectura actualizada' : 'Lectura guardada exitosamente'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _buttonState = ButtonState.fail);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo guardar la lectura: $e')),
+      );
     }
+  }
+
+  Future<void> _showCrisisWarning() {
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        icon: const Icon(Icons.warning_amber_rounded, color: Color(0xFFB91C1C), size: 48),
+        title: const Text('Presión muy alta'),
+        content: const Text(
+          'Esta lectura está en el rango de crisis hipertensiva (más de 180/120).\n\n'
+          'Descansa 5 minutos y vuelve a medirte. Si sigue igual de alta, o si tienes '
+          'dolor en el pecho, falta de aire, dolor de cabeza fuerte, visión borrosa, '
+          'confusión o debilidad en un lado del cuerpo, busca atención médica de '
+          'urgencia de inmediato.',
+        ),
+        actions: [
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB91C1C)),
+            onPressed: () => Navigator.pop(context),
+            child: const Text('ENTENDIDO'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -246,13 +281,14 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: hasError
-            ? Colors.red.withOpacity(0.1)
-            : _previewData?.statusColor.withOpacity(0.1) ?? Colors.grey.shade100,
+            ? Colors.red.withValues(alpha: 0.1)
+            : _previewData?.statusColor.withValues(alpha: 0.1) ??
+                (context.isDarkMode ? AppColors.surfaceDark : Colors.grey.shade100),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
           color: hasError
               ? Colors.red
-              : _previewData?.statusColor.withOpacity(0.5) ?? Colors.grey.shade300,
+              : _previewData?.statusColor.withValues(alpha: 0.5) ?? context.borderColor,
           width: 2,
         ),
       ),
@@ -277,7 +313,7 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
-                    color: hasError ? Colors.red : _previewData?.statusColor ?? Colors.grey.shade700,
+                    color: hasError ? Colors.red : _statusTextColor(context),
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -286,8 +322,10 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
                       ? 'La diastólica no puede ser mayor o igual que la sistólica'
                       : (_previewData == null
                           ? 'Completa el formulario para ver el análisis'
-                          : 'Basado en las guías de la AHA'),
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                          : _previewData!.isCrisis
+                              ? 'Vuelve a medirte. Si sigue así, busca atención médica.'
+                              : 'Basado en las guías de la AHA'),
+                  style: TextStyle(fontSize: 12, color: context.mutedTextColor),
                 ),
               ],
             ),
@@ -295,6 +333,14 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
         ],
       ),
     );
+  }
+
+  /// El color de "crisis" (rojo muy oscuro) no se lee sobre fondo oscuro.
+  Color _statusTextColor(BuildContext context) {
+    final TensionData? preview = _previewData;
+    if (preview == null) return context.mutedTextColor;
+    if (preview.isCrisis && context.isDarkMode) return Colors.red.shade300;
+    return preview.statusColor;
   }
 
   Widget _buildInputFields() {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/paciente.dart';
@@ -30,10 +32,10 @@ class _SeleccionarPacientePageState extends State<SeleccionarPacientePage> {
     if (widget.esCambioDePaciente) {
       Navigator.pop(context, paciente);
     } else {
-      Navigator.pushReplacement(
+      unawaited(Navigator.pushReplacement(
         context,
         MaterialPageRoute(builder: (context) => const BienvenidosPage()),
-      );
+      ));
     }
   }
 

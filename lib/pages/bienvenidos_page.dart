@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../models/paciente.dart';
-import '../services/database_service.dart';
 import '../services/paciente_preference_service.dart';
+import '../services/sync_service.dart';
+import '../theme/app_theme.dart';
 import 'exportar_datos_page.dart';
+import 'recordatorios_page.dart';
 import 'seleccionar_paciente_page.dart';
 import 'tomar_tension_page.dart';
 import 'ver_datos_page.dart';
@@ -53,7 +55,7 @@ class _BienvenidosPageState extends State<BienvenidosPage> {
 
   Future<void> _retryPendingSyncSafely() async {
     try {
-      await DatabaseService().retryPendingSyncOnStartup();
+      await SyncService.instance.processQueue();
     } catch (_) {
       // Se reintentará con el siguiente guardado; no debe afectar el arranque.
     }
@@ -61,6 +63,7 @@ class _BienvenidosPageState extends State<BienvenidosPage> {
 
   Future<void> _loadAppVersion() async {
     final PackageInfo packageInfo = await PackageInfo.fromPlatform();
+    if (!mounted) return;
     setState(() {
       _appVersion = packageInfo.version;
     });
@@ -135,11 +138,9 @@ class _BienvenidosPageState extends State<BienvenidosPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
         title: const Text('Toma Tensión'),
-        backgroundColor: const Color(0xFF4F46E5),
-        foregroundColor: Colors.white,
+        backgroundColor: context.isDarkMode ? null : const Color(0xFF4F46E5),
         actions: [
           TextButton.icon(
             onPressed: _cambiarPaciente,
@@ -160,23 +161,23 @@ class _BienvenidosPageState extends State<BienvenidosPage> {
                 width: 320,
                 padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: context.surfaceColor,
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  border: Border.all(color: context.borderColor),
                 ),
-                child: const Column(
+                child: Column(
                   children: [
-                    Icon(Icons.favorite, color: Color(0xFFEF4444), size: 34),
-                    SizedBox(height: 8),
-                    Text(
+                    const Icon(Icons.favorite, color: Color(0xFFEF4444), size: 34),
+                    const SizedBox(height: 8),
+                    const Text(
                       '¡Bienvenido!',
                       style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
                     ),
-                    SizedBox(height: 6),
+                    const SizedBox(height: 6),
                     Text(
                       'Accede rápidamente a cada sección desde este panel.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Color(0xFF475569)),
+                      style: TextStyle(color: context.mutedTextColor),
                     ),
                   ],
                 ),
@@ -230,6 +231,19 @@ class _BienvenidosPageState extends State<BienvenidosPage> {
                   Navigator.push(
                     context,
                     MaterialPageRoute(builder: (context) => const VerGraficoPage()),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+              _menuCard(
+                icon: Icons.alarm,
+                title: 'Recordatorios',
+                subtitle: 'Avisos diarios para medirte',
+                gradient: const [Color(0xFF8B5CF6), Color(0xFF7C3AED)],
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (context) => const RecordatoriosPage()),
                   );
                 },
               ),

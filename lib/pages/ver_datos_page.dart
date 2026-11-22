@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:progress_state_button/progress_button.dart';
 
 import '../models/tension_data.dart';
 import '../services/database_service.dart';
-import '../main.dart';
+import '../services/paciente_preference_service.dart';
+import '../services/sync_service.dart';
+import '../theme/app_theme.dart';
 import 'tomar_tension_page.dart';
 
 class VerDatosPage extends StatefulWidget {
@@ -16,7 +20,12 @@ class VerDatosPage extends StatefulWidget {
 
 class _VerDatosPageState extends State<VerDatosPage> {
   final DatabaseService _databaseService = DatabaseService();
-  late Future<List<TensionData>> _tensionDataList;
+  final PacientePreferenceService _pacientePreferenceService = PacientePreferenceService();
+
+  /// Lecturas del rango, de la más reciente a la más antigua. `null` mientras
+  /// se cargan por primera vez.
+  List<TensionData>? _items;
+  bool _hasError = false;
 
   DateTime _startDate = DateTime.now().subtract(const Duration(days: 30));
   DateTime _endDate = DateTime.now();
@@ -55,9 +64,7 @@ class _VerDatosPageState extends State<VerDatosPage> {
     );
 
     if (picked != null) {
-      setState(() {
-        _endDate = picked;
-      });
+      setState(() => _endDate = picked);
     }
   }
 
@@ -70,59 +77,77 @@ class _VerDatosPageState extends State<VerDatosPage> {
   }
 
   Future<void> _filterData() async {
-    setState(() {
-      _filterButtonState = ButtonState.loading;
-      _tensionDataList = _databaseService.getTensionDataByDateRange(_startDate, _endDate);
-    });
+    setState(() => _filterButtonState = ButtonState.loading);
 
     try {
-      await _tensionDataList;
-      if (mounted) {
-        setState(() {
-          _filterButtonState = ButtonState.success;
-        });
-        Future.delayed(const Duration(seconds: 1), () {
-          if (mounted) setState(() => _filterButtonState = ButtonState.idle);
-        });
+      final paciente = await _pacientePreferenceService.getPacienteActivoOrDefault();
+      final data = await _databaseService.getTensionDataByDateRange(
+        _startDate,
+        _endDate,
+        pacienteId: paciente.id,
+      );
+      if (!mounted) return;
+      setState(() {
+        _items = data.reversed.toList();
+        _hasError = false;
+        _filterButtonState = ButtonState.success;
+      });
+      Future.delayed(const Duration(seconds: 1), () {
+        if (mounted) setState(() => _filterButtonState = ButtonState.idle);
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _hasError = true;
+        _filterButtonState = ButtonState.fail;
+      });
+    }
+  }
+
+  /// Borra al instante y ofrece "Deshacer" (en vez de un diálogo de
+  /// confirmación que interrumpe cada vez).
+  Future<void> _deleteReading(TensionData data) async {
+    setState(() => _items?.removeWhere((item) => item.id == data.id));
+
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      if (data.id != null) {
+        await _databaseService.deleteTensionData(data.id!);
+      }
+      if (data.clientUuid != null && data.pacienteId != null) {
+        unawaited(SyncService.instance.enqueueDelete(data));
       }
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _filterButtonState = ButtonState.fail;
-        });
-      }
+      messenger.showSnackBar(SnackBar(content: Text('No se pudo eliminar: $e')));
+      unawaited(_filterData());
+      return;
     }
-  }
 
-  Future<bool> _confirmDelete() async {
-    final bool? confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Eliminar lectura'),
-        content: const Text('¿Seguro que deseas eliminar este registro? Esta acción no se puede deshacer.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('CANCELAR')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('ELIMINAR'),
-          ),
-        ],
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: const Text('Registro eliminado'),
+        duration: const Duration(seconds: 5),
+        action: SnackBarAction(label: 'DESHACER', onPressed: () => _undoDelete(data)),
       ),
     );
-    return confirmed ?? false;
   }
 
-  Future<void> _deleteReading(TensionData data) async {
-    if (data.id != null) {
-      await _databaseService.deleteTensionData(data.id!);
+  Future<void> _undoDelete(TensionData data) async {
+    try {
+      // Se reinserta con el mismo id y uuid; la cola reemplaza el borrado
+      // pendiente por un alta, o la vuelve a crear en el servidor.
+      final TensionData restored = await _databaseService.insertTensionData(data);
+      unawaited(SyncService.instance.enqueueUpsert(restored));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo restaurar la lectura: $e')),
+        );
+      }
+    } finally {
+      unawaited(_filterData());
     }
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Registro eliminado')),
-      );
-    }
-    _filterData();
   }
 
   Future<void> _editReading(TensionData data) async {
@@ -131,15 +156,14 @@ class _VerDatosPageState extends State<VerDatosPage> {
       MaterialPageRoute(builder: (context) => TomarTensionPage(editingData: data)),
     );
     if (updated == true) {
-      _filterData();
+      unawaited(_filterData());
     }
   }
 
   Widget _buildReadingCard(TensionData data) {
     return Dismissible(
-      key: ValueKey(data.id),
+      key: ValueKey(data.clientUuid ?? data.id),
       direction: DismissDirection.endToStart,
-      confirmDismiss: (_) => _confirmDelete(),
       onDismissed: (_) => _deleteReading(data),
       background: Container(
         margin: const EdgeInsets.only(bottom: 12),
@@ -161,10 +185,7 @@ class _VerDatosPageState extends State<VerDatosPage> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(
-                  width: 8,
-                  color: data.statusColor,
-                ),
+                Container(width: 8, color: data.statusColor),
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
@@ -176,17 +197,27 @@ class _VerDatosPageState extends State<VerDatosPage> {
                           children: [
                             Text(
                               DateFormat('dd MMM yyyy · HH:mm').format(data.fechaHora),
-                              style: TextStyle(color: Colors.grey.shade600, fontSize: 12, fontWeight: FontWeight.w500),
+                              style: TextStyle(
+                                color: context.mutedTextColor,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                              ),
                             ),
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                               decoration: BoxDecoration(
-                                color: data.statusColor.withOpacity(0.1),
+                                color: data.statusColor.withValues(alpha: 0.15),
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Text(
                                 data.statusName,
-                                style: TextStyle(color: data.statusColor, fontSize: 10, fontWeight: FontWeight.bold),
+                                style: TextStyle(
+                                  color: data.isCrisis && context.isDarkMode
+                                      ? Colors.red.shade300
+                                      : data.statusColor,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
                           ],
@@ -215,10 +246,43 @@ class _VerDatosPageState extends State<VerDatosPage> {
   Widget _valueItem(String label, String value, Color color) {
     return Column(
       children: [
-        Text(label, style: const TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold)),
+        Text(
+          label,
+          style: TextStyle(fontSize: 10, color: context.mutedTextColor, fontWeight: FontWeight.bold),
+        ),
         const SizedBox(height: 4),
         Text(value, style: TextStyle(fontSize: 22, color: color, fontWeight: FontWeight.bold)),
       ],
+    );
+  }
+
+  Widget _buildList() {
+    final List<TensionData>? items = _items;
+    if (items == null) {
+      return _hasError
+          ? const Center(child: Text('Error al cargar datos'))
+          : const Center(child: CircularProgressIndicator());
+    }
+
+    if (items.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: _filterData,
+        child: ListView(
+          children: const [
+            SizedBox(height: 120),
+            Center(child: Text('No hay registros en este periodo')),
+          ],
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _filterData,
+      child: ListView.builder(
+        padding: const EdgeInsets.all(16),
+        itemCount: items.length,
+        itemBuilder: (context, index) => _buildReadingCard(items[index]),
+      ),
     );
   }
 
@@ -230,7 +294,7 @@ class _VerDatosPageState extends State<VerDatosPage> {
         children: [
           Container(
             padding: const EdgeInsets.all(16),
-            color: Colors.indigo.shade50,
+            color: context.isDarkMode ? AppColors.surfaceDark : Colors.indigo.shade50,
             child: Column(
               children: [
                 Row(
@@ -242,7 +306,8 @@ class _VerDatosPageState extends State<VerDatosPage> {
                     ProgressButton(
                       stateWidgets: {
                         ButtonState.idle: const Icon(Icons.search, color: Colors.white),
-                        ButtonState.loading: const CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                        ButtonState.loading:
+                            const CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                         ButtonState.success: const Icon(Icons.check, color: Colors.white),
                         ButtonState.fail: const Icon(Icons.close, color: Colors.white),
                       },
@@ -264,49 +329,21 @@ class _VerDatosPageState extends State<VerDatosPage> {
                 const SizedBox(height: 12),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
-                  children: [7, 30, 90].map((days) => Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: ActionChip(
-                      label: Text('$days días'),
-                      onPressed: () => _applyQuickRange(days),
-                      backgroundColor: Colors.white,
-                    ),
-                  )).toList(),
+                  children: [7, 30, 90]
+                      .map((days) => Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: ActionChip(
+                              label: Text('$days días'),
+                              onPressed: () => _applyQuickRange(days),
+                              backgroundColor: context.surfaceColor,
+                            ),
+                          ))
+                      .toList(),
                 ),
               ],
             ),
           ),
-          Expanded(
-            child: FutureBuilder<List<TensionData>>(
-              future: _tensionDataList,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
-                if (snapshot.hasError) return const Center(child: Text('Error al cargar datos'));
-                final items = snapshot.data?.reversed.toList() ?? [];
-
-                if (items.isEmpty) {
-                  return RefreshIndicator(
-                    onRefresh: _filterData,
-                    child: ListView(
-                      children: const [
-                        SizedBox(height: 120),
-                        Center(child: Text('No hay registros en este periodo')),
-                      ],
-                    ),
-                  );
-                }
-
-                return RefreshIndicator(
-                  onRefresh: _filterData,
-                  child: ListView.builder(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: items.length,
-                    itemBuilder: (context, index) => _buildReadingCard(items[index]),
-                  ),
-                );
-              },
-            ),
-          ),
+          Expanded(child: _buildList()),
         ],
       ),
     );
@@ -319,16 +356,21 @@ class _VerDatosPageState extends State<VerDatosPage> {
         child: Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: context.surfaceColor,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.indigo.shade100),
+            border: Border.all(
+              color: context.isDarkMode ? AppColors.borderDark : Colors.indigo.shade100,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(label, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+              Text(label, style: TextStyle(fontSize: 10, color: context.mutedTextColor)),
               const SizedBox(height: 4),
-              Text(DateFormat('dd/MM/yyyy').format(date), style: const TextStyle(fontWeight: FontWeight.bold)),
+              Text(
+                DateFormat('dd/MM/yyyy').format(date),
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
             ],
           ),
         ),

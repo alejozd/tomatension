@@ -5,10 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:sqflite/sqflite.dart';
+import 'package:sqflite/sqflite.dart' show Database, openReadOnlyDatabase;
 
 import '../models/tension_data.dart';
 import '../services/database_service.dart';
+import '../services/paciente_preference_service.dart';
 
 class ExportarDatosPage extends StatefulWidget {
   const ExportarDatosPage({super.key});
@@ -53,15 +54,14 @@ class _ExportarDatosPageState extends State<ExportarDatosPage> {
     }
   }
 
-  Future<String> _getDatabaseFilePath() async {
-    final databasePath = await getDatabasesPath();
-    return '$databasePath/tension_data.db';
-  }
-
   Future<void> _exportToExcel() async {
     try {
-      final dbService = DatabaseService();
-      final List<TensionData> data = await dbService.getTensionDataByDateRange(_startDate, _endDate);
+      final paciente = await PacientePreferenceService().getPacienteActivoOrDefault();
+      final List<TensionData> data = await DatabaseService().getTensionDataByDateRange(
+        _startDate,
+        _endDate,
+        pacienteId: paciente.id,
+      );
 
       if (data.isEmpty) {
         _showMessage('No hay datos en el rango seleccionado.');
@@ -91,10 +91,17 @@ class _ExportarDatosPageState extends State<ExportarDatosPage> {
       if (excelBytes == null) return;
 
       final directory = await getTemporaryDirectory();
-      final file = File('${directory.path}/Tension_${DateFormat('yyyyMMdd').format(_startDate)}_al_${DateFormat('yyyyMMdd').format(_endDate)}.xlsx');
+      final String nombreArchivo = paciente.nombre.replaceAll(RegExp(r'[^A-Za-z0-9áéíóúÁÉÍÓÚñÑ]+'), '_');
+      final file = File(
+        '${directory.path}/Tension_${nombreArchivo}_'
+        '${DateFormat('yyyyMMdd').format(_startDate)}_al_${DateFormat('yyyyMMdd').format(_endDate)}.xlsx',
+      );
       await file.writeAsBytes(excelBytes, flush: true);
 
-      await Share.shareXFiles([XFile(file.path)], text: 'Mis registros de tensión arterial');
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile(file.path)],
+        text: 'Registros de tensión arterial de ${paciente.nombre}',
+      ));
     } catch (e) {
       _showMessage('Error al exportar: $e');
     }
@@ -102,15 +109,17 @@ class _ExportarDatosPageState extends State<ExportarDatosPage> {
 
   Future<void> _shareDatabase() async {
     try {
-      final sourcePath = await _getDatabaseFilePath();
-      final dbFile = File(sourcePath);
+      final dbFile = File(await DatabaseService.databaseFilePath());
 
       if (!await dbFile.exists()) {
         _showMessage('No se encontró la base de datos.');
         return;
       }
 
-      await Share.shareXFiles([XFile(dbFile.path)], text: 'Backup Base de Datos TomaTension');
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile(dbFile.path)],
+        text: 'Backup Base de Datos TomaTension',
+      ));
     } catch (e) {
       _showMessage('Error al compartir base de datos: $e');
     }
@@ -126,8 +135,10 @@ class _ExportarDatosPageState extends State<ExportarDatosPage> {
       if (tables.isEmpty) return false;
 
       final columns = await testDb.rawQuery('PRAGMA table_info(TensionData)');
-      final columnNames = columns.map((c) => c['name'] as String).toSet();
-      const requiredColumns = {'sistole', 'diastole', 'ritmoCardiaco', 'fechaHora'};
+      // SQLite no distingue mayúsculas en nombres de columna; la base de la
+      // app Xamarin las tiene con mayúscula inicial (Sistole, FechaHora...).
+      final columnNames = columns.map((c) => (c['name'] as String).toLowerCase()).toSet();
+      const requiredColumns = {'sistole', 'diastole', 'ritmocardiaco', 'fechahora'};
       return columnNames.containsAll(requiredColumns);
     } catch (e) {
       return false;
@@ -156,7 +167,11 @@ class _ExportarDatosPageState extends State<ExportarDatosPage> {
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('Restaurar Datos'),
-          content: const Text('Se sobrescribirán todos los datos actuales con los del archivo seleccionado. ¿Deseas continuar?'),
+          content: const Text(
+            'Se reemplazarán los datos actuales por los del archivo seleccionado. '
+            'Antes se guardará automáticamente una copia de los datos actuales. '
+            '¿Deseas continuar?',
+          ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('CANCELAR')),
             FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('RESTAURAR')),
@@ -169,10 +184,22 @@ class _ExportarDatosPageState extends State<ExportarDatosPage> {
       final dbService = DatabaseService();
       await dbService.closeDatabase();
 
-      final destinationPath = await _getDatabaseFilePath();
-      await backupFile.copy(destinationPath);
+      final String destinationPath = await DatabaseService.databaseFilePath();
+      final File currentDb = File(destinationPath);
 
-      _showMessage('Base de datos restaurada correctamente. Reinicia la aplicación.');
+      // Copia de seguridad automática de los datos actuales, por si el
+      // archivo restaurado no era el que se quería.
+      if (await currentDb.exists()) {
+        final Directory docs = await getApplicationDocumentsDirectory();
+        final String stamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
+        await currentDb.copy('${docs.path}/tension_data_antes_de_restaurar_$stamp.db');
+      }
+
+      await backupFile.copy(destinationPath);
+      // Reabrir aplica las migraciones si el backup es de una versión vieja.
+      await dbService.database;
+
+      _showMessage('Base de datos restaurada correctamente.');
     } catch (e) {
       _showMessage('Error al restaurar: $e');
     }

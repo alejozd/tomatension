@@ -21,27 +21,31 @@ class _SplashPageState extends State<SplashPage> {
     _navigateToHome();
   }
 
-  _navigateToHome() async {
-    final pacienteFuture = _preferenceService.getPacienteActivo();
-    await Future.delayed(const Duration(seconds: 3));
-    final pacienteActivo = await pacienteFuture;
+  /// Muestra el logo un instante (lo justo para que no parpadee) y navega en
+  /// cuanto se sabe qué paciente está activo.
+  static const Duration _minimumSplashDuration = Duration(milliseconds: 800);
+
+  Future<void> _navigateToHome() async {
+    final minimumDelay = Future<void>.delayed(_minimumSplashDuration);
+    final pacienteActivo = await _preferenceService.getPacienteActivo();
+    await minimumDelay;
 
     if (mounted) {
-      Navigator.pushReplacement(
+      unawaited(Navigator.pushReplacement(
         context,
         MaterialPageRoute(
           builder: (context) => pacienteActivo == null
               ? const SeleccionarPacientePage()
               : const BienvenidosPage(),
         ),
-      );
+      ));
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white, // <--- Fondo blanco para tu logo
+      backgroundColor: Colors.white, // El logo es un JPG con fondo blanco.
       body: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,

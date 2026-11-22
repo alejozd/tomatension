@@ -10,6 +10,14 @@ enum TensionStatus {
 
 class TensionData {
   int? id;
+
+  /// Paciente al que pertenece la lectura (ver `pacientesDisponibles`).
+  int? pacienteId;
+
+  /// Identificador estable de la lectura, compartido con el servidor para
+  /// que los reintentos no dupliquen y para poder editarla o borrarla allá.
+  String? clientUuid;
+
   int sistole;
   int diastole;
   int ritmoCardiaco;
@@ -17,11 +25,33 @@ class TensionData {
 
   TensionData({
     this.id,
+    this.pacienteId,
+    this.clientUuid,
     required this.sistole,
     required this.diastole,
     required this.ritmoCardiaco,
     required this.fechaHora,
   });
+
+  TensionData copyWith({
+    int? id,
+    int? pacienteId,
+    String? clientUuid,
+    int? sistole,
+    int? diastole,
+    int? ritmoCardiaco,
+    DateTime? fechaHora,
+  }) {
+    return TensionData(
+      id: id ?? this.id,
+      pacienteId: pacienteId ?? this.pacienteId,
+      clientUuid: clientUuid ?? this.clientUuid,
+      sistole: sistole ?? this.sistole,
+      diastole: diastole ?? this.diastole,
+      ritmoCardiaco: ritmoCardiaco ?? this.ritmoCardiaco,
+      fechaHora: fechaHora ?? this.fechaHora,
+    );
+  }
 
   TensionStatus get status {
     if (sistole > 180 || diastole > 120) {
@@ -36,6 +66,8 @@ class TensionData {
       return TensionStatus.normal;
     }
   }
+
+  bool get isCrisis => status == TensionStatus.crisis;
 
   String get statusName {
     switch (status) {
@@ -70,6 +102,8 @@ class TensionData {
   Map<String, dynamic> toMap() {
     return {
       'id': id,
+      'paciente_id': pacienteId,
+      'client_uuid': clientUuid,
       'sistole': sistole,
       'diastole': diastole,
       'ritmoCardiaco': ritmoCardiaco,
@@ -77,56 +111,40 @@ class TensionData {
     };
   }
 
+  /// Acepta tanto las columnas de esta app como las de la base de datos
+  /// heredada de la versión Xamarin (nombres con mayúscula y fechas en ticks
+  /// de .NET).
   factory TensionData.fromMap(Map<String, dynamic> map) {
-    final dynamic rawId = map['id'] ?? map['Id'];
-
-    int parsedSistole = 0;
-    final dynamic rawSistole = map['sistole'] ?? map['Sistole'];
-    if (rawSistole is int) {
-      parsedSistole = rawSistole;
-    } else if (rawSistole != null) {
-      parsedSistole = int.tryParse(rawSistole.toString()) ?? 0;
-    }
-
-    int parsedDiastole = 0;
-    final dynamic rawDiastole = map['diastole'] ?? map['Diastole'];
-    if (rawDiastole is int) {
-      parsedDiastole = rawDiastole;
-    } else if (rawDiastole != null) {
-      parsedDiastole = int.tryParse(rawDiastole.toString()) ?? 0;
-    }
-
-    int parsedRitmoCardiaco = 0;
-    final dynamic rawRitmoCardiaco = map['ritmoCardiaco'] ?? map['RitmoCardiaco'];
-    if (rawRitmoCardiaco is int) {
-      parsedRitmoCardiaco = rawRitmoCardiaco;
-    } else if (rawRitmoCardiaco != null) {
-      parsedRitmoCardiaco = int.tryParse(rawRitmoCardiaco.toString()) ?? 0;
-    }
-
-    DateTime parsedFechaHora;
-    final dynamic rawFechaHora = map['fechaHora'] ?? map['FechaHora'];
-    if (rawFechaHora is String) {
-      try {
-        parsedFechaHora = DateTime.parse(rawFechaHora);
-      } catch (e) {
-        parsedFechaHora = DateTime.now();
-      }
-    } else if (rawFechaHora is int) {
-      final int netTicks = rawFechaHora;
-      const int netTicksEpochDifference = 621355968000000000;
-      final int dartMicroseconds = (netTicks - netTicksEpochDifference) ~/ 10;
-      parsedFechaHora = DateTime.fromMicrosecondsSinceEpoch(dartMicroseconds);
-    } else {
-      parsedFechaHora = DateTime.now();
-    }
-
     return TensionData(
-      id: rawId as int?,
-      sistole: parsedSistole,
-      diastole: parsedDiastole,
-      ritmoCardiaco: parsedRitmoCardiaco,
-      fechaHora: parsedFechaHora,
+      id: _toIntOrNull(map['id'] ?? map['Id']),
+      pacienteId: _toIntOrNull(map['paciente_id']),
+      clientUuid: map['client_uuid'] as String?,
+      sistole: _toIntOrNull(map['sistole'] ?? map['Sistole']) ?? 0,
+      diastole: _toIntOrNull(map['diastole'] ?? map['Diastole']) ?? 0,
+      ritmoCardiaco:
+          _toIntOrNull(map['ritmoCardiaco'] ?? map['RitmoCardiaco']) ?? 0,
+      fechaHora: parseFecha(map['fechaHora'] ?? map['FechaHora']),
     );
+  }
+
+  /// Convierte la fecha guardada (texto ISO 8601 o ticks de .NET) a
+  /// [DateTime]. Si no se puede interpretar, usa la fecha actual.
+  static DateTime parseFecha(dynamic raw) {
+    if (raw is String) {
+      return DateTime.tryParse(raw) ?? DateTime.now();
+    }
+    if (raw is int) {
+      const int netTicksEpochDifference = 621355968000000000;
+      return DateTime.fromMicrosecondsSinceEpoch(
+        (raw - netTicksEpochDifference) ~/ 10,
+      );
+    }
+    return DateTime.now();
+  }
+
+  static int? _toIntOrNull(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is int) return raw;
+    return int.tryParse(raw.toString());
   }
 }
