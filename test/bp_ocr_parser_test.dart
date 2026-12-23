@@ -99,4 +99,26 @@ void main() {
       expect(reading.ritmoCardiaco, isNull);
     });
   });
+
+  group('pickBestReading', () {
+    const parcial = BloodPressureReading(sistole: 101);
+    const completa =
+        BloodPressureReading(sistole: 121, diastole: 76, ritmoCardiaco: 58);
+
+    test('gana la foto procesada si detectó más valores', () {
+      expect(pickBestReading(parcial, completa), same(completa));
+    });
+
+    test('en empate gana la foto original', () {
+      const otra = BloodPressureReading(diastole: 76);
+
+      expect(pickBestReading(parcial, otra), same(parcial));
+    });
+
+    test('no pierde lo leído si la procesada detectó menos', () {
+      const vacia = BloodPressureReading();
+
+      expect(pickBestReading(parcial, vacia), same(parcial));
+    });
+  });
 }

@@ -47,6 +47,7 @@ dependencies:
   file_picker: ^8.0.7
   image_picker: ^1.1.2
   google_mlkit_text_recognition: ^0.13.0
+  image: ^4.3.0
   shared_preferences: ^2.5.5
   flutter_local_notifications: ^19.0.0
   # Versión la decide flutter_local_notifications (depende de timezone).

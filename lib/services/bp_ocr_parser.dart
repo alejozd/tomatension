@@ -36,7 +36,21 @@ class BloodPressureReading {
 
   bool get isEmpty =>
       sistole == null && diastole == null && ritmoCardiaco == null;
+
+  int get _detectedCount =>
+      [sistole, diastole, ritmoCardiaco].whereType<int>().length;
 }
+
+/// Elige entre la lectura de la foto original y la de la foto procesada.
+///
+/// Gana la que detectó más valores; en empate, la original. No se combinan
+/// campos de una y otra: si las dos lecturas no coinciden, mezclarlas podría
+/// dar una medición que nunca apareció en la pantalla.
+BloodPressureReading pickBestReading(
+  BloodPressureReading original,
+  BloodPressureReading processed,
+) =>
+    processed._detectedCount > original._detectedCount ? processed : original;
 
 /// Interpreta los bloques de texto detectados en la foto de un tensiómetro
 /// digital (formato HomeLife y similares: etiquetas "SYS", "DIA" y "PULSE"
