@@ -87,6 +87,56 @@ void main() {
     });
   });
 
+  group('lectura y envío en una sola transacción', () {
+    test('guardar y borrar dejan su operación pendiente', () async {
+      final guardada = await service.saveReading(lectura(1, DateTime(2026, 5, 1, 8)));
+      var cola = await service.getPendingSyncOperations();
+      expect(cola.single.operation, SyncOperation.upsert);
+      expect(cola.single.clientUuid, guardada.clientUuid);
+
+      await service.deleteReading(guardada);
+      cola = await service.getPendingSyncOperations();
+      expect(cola.single.operation, SyncOperation.delete);
+      expect(
+        await service.getTensionDataByDateRange(DateTime(2026, 5), DateTime(2026, 5, 2),
+            pacienteId: 1),
+        isEmpty,
+      );
+    });
+
+    test('editar conserva el id y manda la fecha anterior', () async {
+      final antes = await service.insertTensionData(lectura(1, DateTime(2026, 5, 1, 8)));
+      final despues = await service.saveReading(
+        antes.copyWith(sistole: 131, fechaHora: DateTime(2026, 5, 1, 9)),
+        fechaAnterior: antes.fechaHora,
+      );
+
+      expect(despues.id, antes.id);
+      final op = (await service.getPendingSyncOperations()).single;
+      expect(op.sistole, 131);
+      expect(op.fechaRegistroOriginal, '2026-05-01T08:00:00');
+    });
+
+    test('si falla la cola, tampoco se guarda ni se borra la lectura', () async {
+      final guardada = await service.insertTensionData(lectura(1, DateTime(2026, 5, 1, 8)));
+      final db = await service.database;
+      await db.execute('DROP TABLE SyncQueue');
+
+      await expectLater(
+        service.saveReading(lectura(1, DateTime(2026, 5, 1, 10))),
+        throwsA(isA<DatabaseException>()),
+      );
+      await expectLater(service.deleteReading(guardada), throwsA(isA<DatabaseException>()));
+
+      final quedan = await service.getTensionDataByDateRange(
+        DateTime(2026, 5),
+        DateTime(2026, 5, 2),
+        pacienteId: 1,
+      );
+      expect(quedan.single.id, guardada.id);
+    });
+  });
+
   group('cola de sincronización', () {
     test('una operación nueva para la misma lectura reemplaza a la anterior', () async {
       await service.enqueueSyncOperation(const SyncOperation(
@@ -116,6 +166,36 @@ void main() {
   });
 
   group('migraciones', () {
+    test('desde la v3: conserva la cola y agrega las columnas nuevas', () async {
+      final v3 = await openDatabase(DatabaseService.databasePathOverride!, version: 3,
+          onCreate: (db, _) async {
+        await db.execute(
+          'CREATE TABLE TensionData(id INTEGER PRIMARY KEY AUTOINCREMENT, sistole INTEGER, '
+          'diastole INTEGER, ritmoCardiaco INTEGER, fechaHora TEXT, paciente_id INTEGER, '
+          'client_uuid TEXT)',
+        );
+        await db.execute(
+          'CREATE TABLE SyncQueue(id INTEGER PRIMARY KEY AUTOINCREMENT, operation TEXT NOT NULL, '
+          'client_uuid TEXT NOT NULL, paciente_id INTEGER NOT NULL, sistole INTEGER, '
+          'diastole INTEGER, ritmoCardiaco INTEGER, fecha_registro TEXT, '
+          'fecha_registro_original TEXT, created_at TEXT NOT NULL)',
+        );
+      });
+      await v3.insert('SyncQueue', {
+        'operation': 'delete',
+        'client_uuid': 'uuid-v3',
+        'paciente_id': 1,
+        'created_at': '2026-05-01T08:00:00',
+      });
+      await v3.close();
+
+      final op = (await service.getPendingSyncOperations()).single;
+      expect(op.clientUuid, 'uuid-v3');
+      await service.markSyncRejected(op.id!, 'HTTP 400');
+      expect(await service.countPendingSyncOperations(), 0);
+      expect(await service.countRejectedSyncOperations(), 1);
+    });
+
     test('desde la v2: asigna paciente activo, uuid y mueve la cola vieja', () async {
       SharedPreferences.setMockInitialValues({'paciente_id_activo': 2});
       final path = DatabaseService.databasePathOverride!;
@@ -157,6 +237,7 @@ void main() {
 
       final pending = await service.getPendingSyncOperations();
       expect(pending.single.clientUuid, data.single.clientUuid);
+      expect(pending.single.fechaRegistroOriginal, '2026-04-10T07:30:00');
 
       final db = await service.database;
       final oldTable = await db.rawQuery(

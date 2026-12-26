@@ -10,19 +10,33 @@ import '../config/api_secrets.dart';
 import '../models/tension_data.dart';
 import 'database_service.dart';
 
+export 'database_service.dart' show formatFechaServidor;
+
 enum SyncSendResult {
   /// El servidor aceptó la operación: se borra de la cola.
   success,
 
-  /// Error temporal (sin conexión, timeout, 5xx, 429): se reintenta luego.
+  /// Falló esta operación, pero puede funcionar luego: se sigue con las demás.
   retry,
 
-  /// El servidor la rechazó por inválida (4xx): reintentarla no sirve.
-  discard,
+  /// No hay conexión o el servidor no está disponible: no vale la pena
+  /// intentar las demás ahora.
+  unavailable,
+
+  /// El servidor la rechazó por inválida (4xx): queda marcada, sin
+  /// reintentarla sola.
+  rejected,
 }
 
-/// Formato de fecha que espera el servidor (sin fracciones de segundo).
-String formatFechaServidor(DateTime fecha) => fecha.toIso8601String().split('.').first;
+/// Cuántas lecturas faltan por llegar al servidor.
+class SyncStatus {
+  const SyncStatus({this.pending = 0, this.rejected = 0});
+
+  final int pending;
+  final int rejected;
+
+  bool get isSynced => pending == 0 && rejected == 0;
+}
 
 /// Envía al servidor las altas, ediciones y borrados de lecturas.
 ///
@@ -45,6 +59,9 @@ class SyncService {
 
   static const int maxRetryAttempts = 5;
 
+  /// Tantos fallos seguidos indican un problema general, no de una lectura.
+  static const int _maxConsecutiveFailures = 5;
+
   final http.Client _client;
   final DatabaseService _db;
   final String _baseUrl;
@@ -54,6 +71,7 @@ class SyncService {
   Timer? _retryTimer;
   bool _isProcessing = false;
   int _retryAttempts = 0;
+  String _lastError = '';
 
   Map<String, String> get _headers => {
         'Content-Type': 'application/json',
@@ -61,62 +79,79 @@ class SyncService {
         if (_apiKey.isNotEmpty) 'x-api-key': _apiKey,
       };
 
-  /// Encola el alta o la edición de una lectura y trata de enviarla ya.
-  /// En una edición, [fechaAnterior] es la fecha que tenía antes de editar.
-  Future<void> enqueueUpsert(TensionData data, {DateTime? fechaAnterior}) async {
-    await _db.enqueueSyncOperation(SyncOperation(
-      operation: SyncOperation.upsert,
-      clientUuid: data.clientUuid!,
-      pacienteId: data.pacienteId!,
-      sistole: data.sistole,
-      diastole: data.diastole,
-      ritmoCardiaco: data.ritmoCardiaco,
-      fechaRegistro: formatFechaServidor(data.fechaHora),
-      fechaRegistroOriginal:
-          fechaAnterior == null ? null : formatFechaServidor(fechaAnterior),
-    ));
-    _retryAttempts = 0;
-    unawaited(processQueue());
+  /// Estado de la cola, para mostrarlo en pantalla. `null` si aún no se sabe.
+  final ValueNotifier<SyncStatus?> status = ValueNotifier<SyncStatus?>(null);
+
+  /// Guarda la lectura junto con su envío pendiente y trata de enviarla ya,
+  /// sin esperar a la red. Ver [DatabaseService.saveReading].
+  Future<TensionData> saveReading(TensionData data, {DateTime? fechaAnterior}) async {
+    final TensionData saved = await _db.saveReading(data, fechaAnterior: fechaAnterior);
+    unawaited(resume());
+    return saved;
   }
 
-  /// Encola el borrado de una lectura y trata de enviarlo ya.
-  Future<void> enqueueDelete(TensionData data) async {
-    final String fecha = formatFechaServidor(data.fechaHora);
-    await _db.enqueueSyncOperation(SyncOperation(
-      operation: SyncOperation.delete,
-      clientUuid: data.clientUuid!,
-      pacienteId: data.pacienteId!,
-      fechaRegistro: fecha,
-      fechaRegistroOriginal: fecha,
-    ));
-    _retryAttempts = 0;
-    unawaited(processQueue());
+  /// Borra la lectura aquí y deja pendiente su borrado en el servidor.
+  Future<void> deleteReading(TensionData data) async {
+    await _db.deleteReading(data);
+    unawaited(resume());
   }
 
-  /// Envía en orden lo que haya en la cola. Si algo falla por un problema
-  /// temporal, se detiene y programa un reintento con espera creciente.
+  /// Vuelve a intentar los envíos con el contador de reintentos en cero (al
+  /// abrir la app, al volver a ella o al cambiar una lectura).
+  Future<void> resume() {
+    _retryAttempts = 0;
+    return processQueue();
+  }
+
+  /// Reintento pedido a mano: incluye lo que el servidor había rechazado.
+  Future<void> retryAll() async {
+    await _db.clearSyncRejections();
+    await resume();
+  }
+
+  /// Envía lo que haya en la cola. Hay como máximo una operación por lectura,
+  /// así que son independientes: si una falla se sigue con las demás y se
+  /// programa un reintento con espera creciente.
   Future<void> processQueue() async {
     if (_isProcessing) return;
     _isProcessing = true;
     try {
+      await _refreshStatus();
+      final Set<int> tried = {};
+      int consecutiveFailures = 0;
+      bool failed = false;
+
+      sending:
       while (true) {
-        final List<SyncOperation> pending = await _db.getPendingSyncOperations();
-        if (pending.isEmpty) {
-          _retryAttempts = 0;
-          return;
-        }
+        // Se vuelve a leer la cola por si se agregó algo mientras se enviaba.
+        final List<SyncOperation> pending = (await _db.getPendingSyncOperations())
+            .where((op) => !tried.contains(op.id))
+            .toList();
+        if (pending.isEmpty) break;
 
         for (final op in pending) {
-          final SyncSendResult result = await send(op);
-          if (result == SyncSendResult.retry) {
-            _scheduleRetry();
-            return;
+          tried.add(op.id!);
+          switch (await send(op)) {
+            case SyncSendResult.success:
+              await _db.removeSyncOperation(op.id!);
+              consecutiveFailures = 0;
+            case SyncSendResult.rejected:
+              await _db.markSyncRejected(op.id!, _lastError);
+              consecutiveFailures = 0;
+            case SyncSendResult.retry:
+              await _db.markSyncFailure(op.id!);
+              failed = true;
+              if (++consecutiveFailures >= _maxConsecutiveFailures) break sending;
+            case SyncSendResult.unavailable:
+              failed = true;
+              break sending;
           }
-          if (result == SyncSendResult.discard) {
-            debugPrint('Sincronización descartada (${op.operation} ${op.clientUuid})');
-          }
-          await _db.removeSyncOperation(op.id!);
         }
+      }
+
+      if (failed) {
+        _scheduleRetry();
+      } else {
         _retryAttempts = 0;
       }
     } catch (e) {
@@ -125,6 +160,18 @@ class SyncService {
       debugPrint('Error procesando la cola de sincronización: $e');
     } finally {
       _isProcessing = false;
+      await _refreshStatus();
+    }
+  }
+
+  Future<void> _refreshStatus() async {
+    try {
+      status.value = SyncStatus(
+        pending: await _db.countPendingSyncOperations(),
+        rejected: await _db.countRejectedSyncOperations(),
+      );
+    } catch (e) {
+      debugPrint('No se pudo leer el estado de la sincronización: $e');
     }
   }
 
@@ -158,10 +205,11 @@ class SyncService {
             )
             .timeout(const Duration(seconds: 10));
       }
+      _lastError = 'HTTP ${response.statusCode}';
       return classifyStatus(response.statusCode, body: response.body);
     } catch (e) {
       debugPrint('Error de conexión al sincronizar: $e');
-      return SyncSendResult.retry;
+      return SyncSendResult.unavailable;
     }
   }
 
@@ -169,13 +217,14 @@ class SyncService {
   static SyncSendResult classifyStatus(int statusCode, {String body = ''}) {
     if (statusCode >= 200 && statusCode < 300) return SyncSendResult.success;
     debugPrint('Error Backend ($statusCode): $body');
-    if (statusCode == 408 || statusCode == 429 || statusCode >= 500) {
+    if (const {429, 502, 503, 504}.contains(statusCode)) return SyncSendResult.unavailable;
+    if (statusCode == 408 || statusCode >= 500) {
       return SyncSendResult.retry;
     }
     // 401/403 suelen ser una API key mal configurada: conviene reintentar
     // cuando se corrija en vez de perder la lectura.
     if (statusCode == 401 || statusCode == 403) return SyncSendResult.retry;
-    return SyncSendResult.discard;
+    return SyncSendResult.rejected;
   }
 
   void _scheduleRetry() {

@@ -78,6 +78,8 @@ class _VerDatosPageState extends State<VerDatosPage> {
   }
 
   Future<void> _filterData() async {
+    // "Deshacer" se puede tocar después de salir de esta pantalla.
+    if (!mounted) return;
     setState(() => _filterButtonState = ButtonState.loading);
 
     try {
@@ -112,12 +114,7 @@ class _VerDatosPageState extends State<VerDatosPage> {
 
     final messenger = ScaffoldMessenger.of(context);
     try {
-      if (data.id != null) {
-        await _databaseService.deleteTensionData(data.id!);
-      }
-      if (data.clientUuid != null && data.pacienteId != null) {
-        unawaited(SyncService.instance.enqueueDelete(data));
-      }
+      await SyncService.instance.deleteReading(data);
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('No se pudo eliminar: $e')));
       unawaited(_filterData());
@@ -128,7 +125,7 @@ class _VerDatosPageState extends State<VerDatosPage> {
     messenger.showSnackBar(
       SnackBar(
         content: const Text('Registro eliminado'),
-        duration: const Duration(seconds: 5),
+        duration: const Duration(seconds: 10),
         action: SnackBarAction(label: 'DESHACER', onPressed: () => _undoDelete(data)),
       ),
     );
@@ -138,8 +135,7 @@ class _VerDatosPageState extends State<VerDatosPage> {
     try {
       // Se reinserta con el mismo id y uuid; la cola reemplaza el borrado
       // pendiente por un alta, o la vuelve a crear en el servidor.
-      final TensionData restored = await _databaseService.insertTensionData(data);
-      unawaited(SyncService.instance.enqueueUpsert(restored));
+      await SyncService.instance.saveReading(data);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

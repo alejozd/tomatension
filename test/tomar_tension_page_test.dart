@@ -13,17 +13,20 @@ class _FakeDb extends DatabaseService {
   bool fallar = false;
 
   @override
-  Future<TensionData> insertTensionData(TensionData data) async {
+  Future<TensionData> saveReading(TensionData data, {DateTime? fechaAnterior}) async {
     if (fallar) throw StateError('disco lleno');
     guardadas.add(data);
     return data.copyWith(id: guardadas.length, clientUuid: 'uuid-${guardadas.length}');
   }
 
   @override
-  Future<void> enqueueSyncOperation(SyncOperation operation) async {}
+  Future<List<SyncOperation>> getPendingSyncOperations() async => [];
 
   @override
-  Future<List<SyncOperation>> getPendingSyncOperations({int limit = 25}) async => [];
+  Future<int> countPendingSyncOperations() async => 0;
+
+  @override
+  Future<int> countRejectedSyncOperations() async => 0;
 }
 
 void main() {
@@ -48,7 +51,6 @@ void main() {
               context,
               MaterialPageRoute<void>(
                 builder: (_) => TomarTensionPage(
-                  databaseService: db,
                   syncService: SyncService(
                     client: MockClient((_) async => http.Response('', 200)),
                     databaseService: db,

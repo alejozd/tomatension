@@ -8,6 +8,9 @@ import '../models/tension_data.dart';
 import '../utils/uuid.dart';
 import 'paciente_preference_service.dart';
 
+/// Formato de fecha que espera el servidor (sin fracciones de segundo).
+String formatFechaServidor(DateTime fecha) => fecha.toIso8601String().split('.').first;
+
 /// Operación pendiente de enviar al servidor (patrón "outbox"): se guarda
 /// primero en la base local y luego [SyncService] la envía y la borra.
 class SyncOperation {
@@ -22,6 +25,27 @@ class SyncOperation {
     this.fechaRegistro,
     this.fechaRegistroOriginal,
   });
+
+  /// Alta o edición. En una edición, [fechaAnterior] es la fecha que tenía la
+  /// lectura antes de editarla.
+  factory SyncOperation.upsertOf(TensionData data, {DateTime? fechaAnterior}) => SyncOperation(
+        operation: upsert,
+        clientUuid: data.clientUuid!,
+        pacienteId: data.pacienteId!,
+        sistole: data.sistole,
+        diastole: data.diastole,
+        ritmoCardiaco: data.ritmoCardiaco,
+        fechaRegistro: formatFechaServidor(data.fechaHora),
+        fechaRegistroOriginal: fechaAnterior == null ? null : formatFechaServidor(fechaAnterior),
+      );
+
+  factory SyncOperation.deleteOf(TensionData data) => SyncOperation(
+        operation: delete,
+        clientUuid: data.clientUuid!,
+        pacienteId: data.pacienteId!,
+        fechaRegistro: formatFechaServidor(data.fechaHora),
+        fechaRegistroOriginal: formatFechaServidor(data.fechaHora),
+      );
 
   static const String upsert = 'upsert';
   static const String delete = 'delete';
@@ -70,7 +94,7 @@ class DatabaseService {
   static Database? _database;
 
   static const String databaseFileName = 'tension_data.db';
-  static const int schemaVersion = 3;
+  static const int schemaVersion = 4;
 
   /// Solo para tests: ruta alternativa (p. ej. `inMemoryDatabasePath`).
   @visibleForTesting
@@ -160,6 +184,15 @@ class DatabaseService {
         created_at TEXT NOT NULL
       )
     ''');
+    final Set<String> queueColumns = (await db.rawQuery('PRAGMA table_info(SyncQueue)'))
+        .map((c) => c['name'] as String)
+        .toSet();
+    if (!queueColumns.contains('attempts')) {
+      await db.execute('ALTER TABLE SyncQueue ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!queueColumns.contains('rejected_reason')) {
+      await db.execute('ALTER TABLE SyncQueue ADD COLUMN rejected_reason TEXT');
+    }
 
     await _migrateLegacyPendingSync(db);
   }
@@ -239,6 +272,9 @@ class DatabaseService {
         'diastole': row['diastole'],
         'ritmoCardiaco': row['ritmoCardiaco'],
         'fecha_registro': row['fecha_registro'],
+        // Si la v2 alcanzó a enviarla sin recibir respuesta, el servidor la
+        // tiene sin uuid: con esta fecha la encuentra en vez de duplicarla.
+        'fecha_registro_original': row['fecha_registro'],
         'created_at': row['created_at'] ?? DateTime.now().toIso8601String(),
       });
     }
@@ -263,6 +299,38 @@ class DatabaseService {
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
     return toSave.copyWith(id: id);
+  }
+
+  /// Guarda la lectura (nueva, editada o recuperada) y su envío pendiente en
+  /// una sola transacción: o quedan los dos o ninguno, aunque Android cierre
+  /// la app justo en medio.
+  Future<TensionData> saveReading(TensionData data, {DateTime? fechaAnterior}) async {
+    if (data.pacienteId == null) {
+      throw ArgumentError('La lectura debe tener pacienteId');
+    }
+    final TensionData toSave = data.copyWith(clientUuid: data.clientUuid ?? generateUuidV4());
+    final db = await database;
+    return db.transaction((txn) async {
+      final int id = await txn.insert(
+        'TensionData',
+        toSave.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await _enqueue(txn, SyncOperation.upsertOf(toSave, fechaAnterior: fechaAnterior));
+      return toSave.copyWith(id: id);
+    });
+  }
+
+  /// Borra la lectura y deja pendiente su borrado en el servidor, en una sola
+  /// transacción.
+  Future<void> deleteReading(TensionData data) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete('TensionData', where: 'id = ?', whereArgs: [data.id]);
+      if (data.clientUuid != null && data.pacienteId != null) {
+        await _enqueue(txn, SyncOperation.deleteOf(data));
+      }
+    });
   }
 
   Future<int> updateTensionData(TensionData data) async {
@@ -303,37 +371,62 @@ class DatabaseService {
   // Cola de sincronización
   // ---------------------------------------------------------------------------
 
+  Future<void> enqueueSyncOperation(SyncOperation operation) async {
+    final db = await database;
+    await db.transaction((txn) => _enqueue(txn, operation));
+  }
+
   /// Encola una operación. Si ya había otra pendiente para la misma lectura,
   /// la reemplaza (solo importa el último estado) conservando la fecha que
   /// el servidor conoce, porque la operación anterior nunca llegó allá.
-  Future<void> enqueueSyncOperation(SyncOperation operation) async {
-    final db = await database;
-    await db.transaction((txn) async {
-      final previous = await txn.query(
-        'SyncQueue',
-        where: 'client_uuid = ?',
-        whereArgs: [operation.clientUuid],
-        orderBy: 'id ASC',
-        limit: 1,
-      );
-      final String? original = previous.isNotEmpty
-          ? previous.first['fecha_registro_original'] as String?
-          : operation.fechaRegistroOriginal;
+  Future<void> _enqueue(Transaction txn, SyncOperation operation) async {
+    final previous = await txn.query(
+      'SyncQueue',
+      where: 'client_uuid = ?',
+      whereArgs: [operation.clientUuid],
+      orderBy: 'id ASC',
+      limit: 1,
+    );
+    final String? original = previous.isNotEmpty
+        ? previous.first['fecha_registro_original'] as String?
+        : operation.fechaRegistroOriginal;
 
-      await txn.delete('SyncQueue', where: 'client_uuid = ?', whereArgs: [operation.clientUuid]);
-      await txn.insert('SyncQueue', {
-        ...operation.toMap(),
-        'id': null,
-        'fecha_registro_original': original,
-        'created_at': DateTime.now().toIso8601String(),
-      });
+    await txn.delete('SyncQueue', where: 'client_uuid = ?', whereArgs: [operation.clientUuid]);
+    await txn.insert('SyncQueue', {
+      ...operation.toMap(),
+      'id': null,
+      'fecha_registro_original': original,
+      'created_at': DateTime.now().toIso8601String(),
     });
   }
 
-  Future<List<SyncOperation>> getPendingSyncOperations({int limit = 25}) async {
+  /// Operaciones por enviar. Las que ya han fallado van al final, para que no
+  /// retrasen a las demás. No incluye las rechazadas por el servidor.
+  Future<List<SyncOperation>> getPendingSyncOperations() async {
     final db = await database;
-    final rows = await db.query('SyncQueue', orderBy: 'id ASC', limit: limit);
+    final rows = await db.query(
+      'SyncQueue',
+      where: 'rejected_reason IS NULL',
+      orderBy: 'attempts ASC, id ASC',
+    );
     return rows.map(SyncOperation.fromMap).toList();
+  }
+
+  Future<void> markSyncFailure(int id) async {
+    final db = await database;
+    await db.rawUpdate('UPDATE SyncQueue SET attempts = attempts + 1 WHERE id = ?', [id]);
+  }
+
+  /// El servidor no aceptó la operación: se conserva para poder mostrarlo y
+  /// reintentarla a mano, en vez de perderla.
+  Future<void> markSyncRejected(int id, String reason) async {
+    final db = await database;
+    await db.update('SyncQueue', {'rejected_reason': reason}, where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<void> clearSyncRejections() async {
+    final db = await database;
+    await db.update('SyncQueue', {'rejected_reason': null});
   }
 
   Future<void> removeSyncOperation(int id) async {
@@ -341,8 +434,15 @@ class DatabaseService {
     await db.delete('SyncQueue', where: 'id = ?', whereArgs: [id]);
   }
 
-  Future<int> countPendingSyncOperations() async {
+  Future<int> countPendingSyncOperations() => _countQueue('rejected_reason IS NULL');
+
+  Future<int> countRejectedSyncOperations() => _countQueue('rejected_reason IS NOT NULL');
+
+  Future<int> _countQueue(String where) async {
     final db = await database;
-    return Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM SyncQueue')) ?? 0;
+    return Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COUNT(*) FROM SyncQueue WHERE $where'),
+        ) ??
+        0;
   }
 }

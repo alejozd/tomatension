@@ -6,7 +6,6 @@ import 'package:progress_state_button/progress_button.dart';
 
 import '../models/paciente.dart';
 import '../models/tension_data.dart';
-import '../services/database_service.dart';
 import '../services/paciente_preference_service.dart';
 import '../services/sync_service.dart';
 import '../theme/app_theme.dart';
@@ -18,12 +17,10 @@ class TomarTensionPage extends StatefulWidget {
   const TomarTensionPage({
     super.key,
     this.editingData,
-    @visibleForTesting this.databaseService,
     @visibleForTesting this.syncService,
   });
 
   final TensionData? editingData;
-  final DatabaseService? databaseService;
   final SyncService? syncService;
 
   @override
@@ -34,7 +31,6 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
   final _sistoleController = TextEditingController();
   final _diastoleController = TextEditingController();
   final _ritmoCardiacoController = TextEditingController();
-  late final DatabaseService _databaseService = widget.databaseService ?? DatabaseService();
   late final SyncService _syncService = widget.syncService ?? SyncService.instance;
   final PacientePreferenceService _pacientePreferenceService =
       PacientePreferenceService();
@@ -149,18 +145,11 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
     try {
       final TensionData? editing = widget.editingData;
       if (editing != null) {
-        await _databaseService.updateTensionData(lectura);
-        unawaited(_syncService.enqueueUpsert(
-          lectura,
-          fechaAnterior: editing.fechaHora,
-        ));
+        await _syncService.saveReading(lectura, fechaAnterior: editing.fechaHora);
       } else {
         // El mismo que se muestra en pantalla.
         final Paciente paciente = _paciente ?? await _loadPaciente();
-        final TensionData guardada = await _databaseService.insertTensionData(
-          lectura.copyWith(pacienteId: paciente.id),
-        );
-        unawaited(_syncService.enqueueUpsert(guardada));
+        await _syncService.saveReading(lectura.copyWith(pacienteId: paciente.id));
       }
 
       if (!mounted) return;
