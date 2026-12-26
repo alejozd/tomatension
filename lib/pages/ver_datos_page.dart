@@ -9,6 +9,7 @@ import '../services/database_service.dart';
 import '../services/paciente_preference_service.dart';
 import '../services/sync_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/paciente_banner.dart';
 import 'tomar_tension_page.dart';
 
 class VerDatosPage extends StatefulWidget {
@@ -297,6 +298,8 @@ class _VerDatosPageState extends State<VerDatosPage> {
             color: context.isDarkMode ? AppColors.surfaceDark : Colors.indigo.shade50,
             child: Column(
               children: [
+                const PacienteActivoBanner(),
+                const SizedBox(height: 12),
                 Row(
                   children: [
                     _dateBox('Desde', _startDate, () => _selectStartDate(context)),

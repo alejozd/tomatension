@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 enum TensionStatus {
+  low,
   normal,
   elevated,
   hypertension1,
@@ -56,21 +57,29 @@ class TensionData {
   TensionStatus get status {
     if (sistole > 180 || diastole > 120) {
       return TensionStatus.crisis;
+    } else if (sistole < 90) {
+      return TensionStatus.low;
     } else if (sistole >= 140 || diastole >= 90) {
       return TensionStatus.hypertension2;
     } else if (sistole >= 130 || diastole >= 80) {
       return TensionStatus.hypertension1;
     } else if (sistole >= 120 && diastole < 80) {
       return TensionStatus.elevated;
+    } else if (diastole < 60) {
+      return TensionStatus.low;
     } else {
       return TensionStatus.normal;
     }
   }
 
+  bool get isLow => status == TensionStatus.low;
+
   bool get isCrisis => status == TensionStatus.crisis;
 
   String get statusName {
     switch (status) {
+      case TensionStatus.low:
+        return 'Presión baja';
       case TensionStatus.normal:
         return 'Normal';
       case TensionStatus.elevated:
@@ -86,6 +95,8 @@ class TensionData {
 
   Color get statusColor {
     switch (status) {
+      case TensionStatus.low:
+        return const Color(0xFF0284C7); // Sky 600
       case TensionStatus.normal:
         return const Color(0xFF10B981); // Emerald 500
       case TensionStatus.elevated:

@@ -10,6 +10,7 @@ import 'package:sqflite/sqflite.dart' show Database, openReadOnlyDatabase;
 import '../models/tension_data.dart';
 import '../services/database_service.dart';
 import '../services/paciente_preference_service.dart';
+import '../widgets/paciente_banner.dart';
 
 class ExportarDatosPage extends StatefulWidget {
   const ExportarDatosPage({super.key});
@@ -221,6 +222,8 @@ class _ExportarDatosPageState extends State<ExportarDatosPage> {
                   const Text('Exportar a Excel', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
                   const Text('Selecciona el rango de fechas para generar el reporte.', style: TextStyle(color: Colors.grey)),
+                  const SizedBox(height: 12),
+                  const PacienteActivoBanner(),
                   const SizedBox(height: 16),
                   Row(
                     children: [
@@ -251,7 +254,7 @@ class _ExportarDatosPageState extends State<ExportarDatosPage> {
                 children: [
                   const Text('Copia de Seguridad', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
-                  const Text('Respalda o restaura la base de datos completa.', style: TextStyle(color: Colors.grey)),
+                  const Text('Respalda o restaura la base de datos completa, con las lecturas de todos los pacientes.', style: TextStyle(color: Colors.grey)),
                   const SizedBox(height: 20),
                   _actionButton(
                     onPressed: _shareDatabase,

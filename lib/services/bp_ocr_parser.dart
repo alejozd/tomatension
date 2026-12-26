@@ -1,3 +1,5 @@
+import '../utils/reading_validation.dart';
+
 /// Bloque de texto reconocido por OCR, con su posición en la imagen.
 ///
 /// Es una representación mínima e independiente del plugin de OCR usado,
@@ -21,6 +23,7 @@ class OcrTextBlock {
   double get centerX => (left + right) / 2;
   double get centerY => (top + bottom) / 2;
   double get width => right - left;
+  double get height => bottom - top;
 }
 
 /// Resultado de interpretar la foto de un tensiómetro digital.
@@ -53,7 +56,7 @@ BloodPressureReading pickBestReading(
     processed._detectedCount > original._detectedCount ? processed : original;
 
 /// Interpreta los bloques de texto detectados en la foto de un tensiómetro
-/// digital (formato HomeLife y similares: etiquetas "SYS", "DIA" y "PULSE"
+/// digital (formato HomeLife y similares: etiquetas "SYS", "DIA" y "PULSE" o "PUL"
 /// impresas junto a los valores grandes de 7 segmentos).
 ///
 /// Para cada etiqueta busca, entre los bloques puramente numéricos de 2-3
@@ -68,8 +71,8 @@ BloodPressureReading pickBestReading(
 BloodPressureReading parseBloodPressureReading(List<OcrTextBlock> blocks) {
   final OcrTextBlock? sysLabel = _findLabel(blocks, 'SYS');
   final OcrTextBlock? diaLabel = _findLabel(blocks, 'DIA');
-  final OcrTextBlock? pulseLabel = _findLabel(blocks, 'PULSE') ??
-      _findLabel(blocks, 'PULS');
+  // Cubre "PUL", "PUL/min", "PULSE" y "PULSO".
+  final OcrTextBlock? pulseLabel = _findLabel(blocks, 'PUL');
 
   final List<_NumericBlock> numericBlocks = blocks
       .map(_asNumericBlock)
@@ -85,12 +88,25 @@ BloodPressureReading parseBloodPressureReading(List<OcrTextBlock> blocks) {
     numericBlocks,
   );
 
+  // Un valor poco creíble suele ser un dígito mal leído: es mejor dejarlo
+  // vacío para que se escriba a mano.
+  int? sistole = _usualOrNull(assignments['sistole'], sistoleRange);
+  int? diastole = _usualOrNull(assignments['diastole'], diastoleRange);
+  if (sistole != null && diastole != null && diastole >= sistole) {
+    // Alguno de los dos está mal y no se sabe cuál.
+    sistole = null;
+    diastole = null;
+  }
+
   return BloodPressureReading(
-    sistole: assignments['sistole'],
-    diastole: assignments['diastole'],
-    ritmoCardiaco: assignments['ritmoCardiaco'],
+    sistole: sistole,
+    diastole: diastole,
+    ritmoCardiaco: _usualOrNull(assignments['ritmoCardiaco'], ritmoRange),
   );
 }
+
+int? _usualOrNull(int? value, ReadingRange range) =>
+    value != null && range.isUsual(value) ? value : null;
 
 OcrTextBlock? _findLabel(List<OcrTextBlock> blocks, String keyword) {
   for (final block in blocks) {
@@ -139,6 +155,16 @@ class _Pairing {
 /// simplemente resultó ser el "menos lejano" de los que quedaban libres.
 const double _maxLabelWidthMultiplier = 3;
 
+/// Margen vertical, como fracción de la altura del número, para fotos algo
+/// inclinadas. La etiqueta debe quedar a la altura de su número: sin esto, si
+/// no se leía la diastólica, su etiqueta tomaba el pulso de la fila de abajo.
+const double _rowTolerance = 0.25;
+
+bool _isSameRow(OcrTextBlock label, OcrTextBlock number) {
+  final double margin = number.height * _rowTolerance;
+  return label.centerY >= number.top - margin && label.centerY <= number.bottom + margin;
+}
+
 /// Asigna a cada etiqueta el bloque numérico a su izquierda más cercano,
 /// de forma global: procesa todos los pares (etiqueta, candidato) del más
 /// cercano al más lejano y descarta los que ya tengan alguno de los dos
@@ -158,6 +184,8 @@ Map<String, int> _assignClosestUnique(
 
       final double dx = candidate.block.centerX - label.centerX;
       if (dx.abs() > label.width * _maxLabelWidthMultiplier) continue;
+
+      if (!_isSameRow(label, candidate.block)) continue;
 
       final double dy = candidate.block.centerY - label.centerY;
       pairings.add(_Pairing(entry.key, candidate, dx * dx + dy * dy));

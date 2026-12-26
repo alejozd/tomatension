@@ -98,6 +98,54 @@ void main() {
       expect(reading.diastole, isNull);
       expect(reading.ritmoCardiaco, isNull);
     });
+
+    // Texto de los bloques que el OCR no leyó -> lectura esperada. Ningún
+    // número puede terminar en el campo de otro: mejor vacío que equivocado.
+    final casos = <List<String>, List<int?>>{
+      ['76', 'PULSE']: [101, null, null],
+      ['101', 'PULSE']: [null, 76, null],
+      ['101', 'DIA']: [null, null, 58],
+      ['101', '76', 'PULSE']: [null, null, null],
+      ['SYS', '76']: [null, null, 58],
+    };
+    casos.forEach((faltan, esperado) {
+      test('si no se lee ${faltan.join(' ni ')}, no mezcla los campos', () {
+        final reading = parseBloodPressureReading(
+          _homeLifeDisplayBlocks().where((b) => !faltan.contains(b.text)).toList(),
+        );
+        expect([reading.sistole, reading.diastole, reading.ritmoCardiaco], esperado);
+      });
+    });
+
+    for (final etiqueta in ['PUL', 'PUL/min', 'Pulse']) {
+      test('reconoce la etiqueta de pulso "$etiqueta"', () {
+        final blocks = _homeLifeDisplayBlocks()
+            .map((b) => b.text == 'PULSE'
+                ? OcrTextBlock(
+                    text: etiqueta, left: b.left, top: b.top, right: b.right, bottom: b.bottom)
+                : b)
+            .toList();
+        expect(parseBloodPressureReading(blocks).ritmoCardiaco, 58);
+      });
+    }
+
+    test('descarta sistólica y diastólica si se contradicen', () {
+      final reading = parseBloodPressureReading(
+        _homeLifeDisplayBlocks(sysValue: '70', diaValue: '76'),
+      );
+      expect(reading.sistole, isNull);
+      expect(reading.diastole, isNull);
+      expect(reading.ritmoCardiaco, 58);
+    });
+
+    test('descarta valores fuera de lo habitual', () {
+      final reading = parseBloodPressureReading(
+        _homeLifeDisplayBlocks(sysValue: '701', pulseValue: '11'),
+      );
+      expect(reading.sistole, isNull);
+      expect(reading.diastole, 76);
+      expect(reading.ritmoCardiaco, isNull);
+    });
   });
 
   group('pickBestReading', () {

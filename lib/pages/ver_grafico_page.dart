@@ -8,6 +8,7 @@ import '../models/tension_data.dart';
 import '../services/database_service.dart';
 import '../services/paciente_preference_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/paciente_banner.dart';
 
 /// Resumen de una métrica en el rango elegido.
 class MetricSummary {
@@ -326,6 +327,8 @@ class _VerGraficoPageState extends State<VerGraficoPage> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                const PacienteActivoBanner(),
+                const SizedBox(height: 16),
                 Wrap(
                   spacing: 8,
                   children: [
