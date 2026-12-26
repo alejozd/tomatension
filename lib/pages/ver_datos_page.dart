@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:progress_state_button/progress_button.dart';
 
 import '../models/tension_data.dart';
 import '../services/database_service.dart';
@@ -30,7 +29,6 @@ class _VerDatosPageState extends State<VerDatosPage> {
 
   DateTime _startDate = DateTime.now().subtract(const Duration(days: 30));
   DateTime _endDate = DateTime.now();
-  ButtonState _filterButtonState = ButtonState.idle;
 
   @override
   void initState() {
@@ -53,6 +51,7 @@ class _VerDatosPageState extends State<VerDatosPage> {
           _endDate = _startDate;
         }
       });
+      unawaited(_filterData());
     }
   }
 
@@ -66,6 +65,7 @@ class _VerDatosPageState extends State<VerDatosPage> {
 
     if (picked != null) {
       setState(() => _endDate = picked);
+      unawaited(_filterData());
     }
   }
 
@@ -80,8 +80,6 @@ class _VerDatosPageState extends State<VerDatosPage> {
   Future<void> _filterData() async {
     // "Deshacer" se puede tocar después de salir de esta pantalla.
     if (!mounted) return;
-    setState(() => _filterButtonState = ButtonState.loading);
-
     try {
       final paciente = await _pacientePreferenceService.getPacienteActivoOrDefault();
       final data = await _databaseService.getTensionDataByDateRange(
@@ -93,16 +91,12 @@ class _VerDatosPageState extends State<VerDatosPage> {
       setState(() {
         _items = data.reversed.toList();
         _hasError = false;
-        _filterButtonState = ButtonState.success;
-      });
-      Future.delayed(const Duration(seconds: 1), () {
-        if (mounted) setState(() => _filterButtonState = ButtonState.idle);
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
+        _items = null; // Muestra el error, no la lista de otro rango.
         _hasError = true;
-        _filterButtonState = ButtonState.fail;
       });
     }
   }
@@ -189,14 +183,16 @@ class _VerDatosPageState extends State<VerDatosPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
                               DateFormat('dd MMM yyyy · HH:mm').format(data.fechaHora),
                               style: TextStyle(
                                 color: context.mutedTextColor,
-                                fontSize: 12,
+                                fontSize: 16,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
@@ -212,7 +208,7 @@ class _VerDatosPageState extends State<VerDatosPage> {
                                   color: data.isCrisis && context.isDarkMode
                                       ? Colors.red.shade300
                                       : data.statusColor,
-                                  fontSize: 10,
+                                  fontSize: 14,
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
@@ -220,8 +216,9 @@ class _VerDatosPageState extends State<VerDatosPage> {
                           ],
                         ),
                         const SizedBox(height: 12),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        Wrap(
+                          spacing: 20,
+                          runSpacing: 8,
                           children: [
                             _valueItem('SÍSTOLE', data.sistole.toString(), AppColors.sistole),
                             _valueItem('DIÁSTOLE', data.diastole.toString(), AppColors.diastole),
@@ -231,6 +228,11 @@ class _VerDatosPageState extends State<VerDatosPage> {
                       ],
                     ),
                   ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  tooltip: 'Borrar lectura',
+                  onPressed: () => _deleteReading(data),
                 ),
               ],
             ),
@@ -245,10 +247,10 @@ class _VerDatosPageState extends State<VerDatosPage> {
       children: [
         Text(
           label,
-          style: TextStyle(fontSize: 10, color: context.mutedTextColor, fontWeight: FontWeight.bold),
+          style: TextStyle(fontSize: 13, color: context.mutedTextColor, fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 4),
-        Text(value, style: TextStyle(fontSize: 22, color: color, fontWeight: FontWeight.bold)),
+        Text(value, style: TextStyle(fontSize: 26, color: color, fontWeight: FontWeight.bold)),
       ],
     );
   }
@@ -301,33 +303,11 @@ class _VerDatosPageState extends State<VerDatosPage> {
                     _dateBox('Desde', _startDate, () => _selectStartDate(context)),
                     const SizedBox(width: 8),
                     _dateBox('Hasta', _endDate, () => _selectEndDate(context)),
-                    const SizedBox(width: 8),
-                    ProgressButton(
-                      stateWidgets: {
-                        ButtonState.idle: const Icon(Icons.search, color: Colors.white),
-                        ButtonState.loading:
-                            const CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                        ButtonState.success: const Icon(Icons.check, color: Colors.white),
-                        ButtonState.fail: const Icon(Icons.close, color: Colors.white),
-                      },
-                      stateColors: {
-                        ButtonState.idle: Colors.indigo,
-                        ButtonState.loading: Colors.indigo.shade300,
-                        ButtonState.success: Colors.green,
-                        ButtonState.fail: Colors.red,
-                      },
-                      onPressed: _filterData,
-                      state: _filterButtonState,
-                      minWidth: 50,
-                      maxWidth: 50,
-                      height: 50,
-                      radius: 12,
-                    ),
                   ],
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                Wrap(
+                  alignment: WrapAlignment.center,
                   children: [7, 30, 90]
                       .map((days) => Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -364,7 +344,7 @@ class _VerDatosPageState extends State<VerDatosPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(label, style: TextStyle(fontSize: 10, color: context.mutedTextColor)),
+              Text(label, style: TextStyle(fontSize: 14, color: context.mutedTextColor)),
               const SizedBox(height: 4),
               Text(
                 DateFormat('dd/MM/yyyy').format(date),

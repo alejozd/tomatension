@@ -35,7 +35,9 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
   final PacientePreferenceService _pacientePreferenceService =
       PacientePreferenceService();
 
-  DateTime _selectedDateTime = DateTime.now();
+  /// Fecha elegida a mano. `null` = la del momento de guardar, para que un
+  /// formulario abierto hace rato no guarde una hora vieja.
+  DateTime? _pickedDateTime;
   ButtonState _buttonState = ButtonState.idle;
   /// Evita que un doble toque guarde la lectura dos veces.
   bool _isSaving = false;
@@ -59,7 +61,7 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
 
     final TensionData? editing = widget.editingData;
     if (editing != null) {
-      _selectedDateTime = editing.fechaHora;
+      _pickedDateTime = editing.fechaHora;
       _sistoleController.text = editing.sistole.toString();
       _diastoleController.text = editing.diastole.toString();
       _ritmoCardiacoController.text = editing.ritmoCardiaco.toString();
@@ -111,7 +113,7 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
           sistole: sistole,
           diastole: diastole,
           ritmoCardiaco: ritmo,
-          fechaHora: _selectedDateTime,
+          fechaHora: _pickedDateTime ?? DateTime.now(),
         );
       } else {
         _previewData = null;
@@ -140,7 +142,7 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
 
     // La fecha se toma al guardar: si el usuario la cambió después de
     // escribir los valores, _previewData todavía tiene la anterior.
-    final TensionData lectura = _previewData!.copyWith(fechaHora: _selectedDateTime);
+    final TensionData lectura = _previewData!.copyWith(fechaHora: _pickedDateTime ?? DateTime.now());
 
     try {
       final TensionData? editing = widget.editingData;
@@ -367,72 +369,143 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
   Widget _buildInputFields() {
     return Column(
       children: [
-        TextField(
+        _numberField(
           controller: _sistoleController,
-          decoration: InputDecoration(
-            labelText: 'Presión Sistólica (Máxima)',
-            errorText: _showErrors ? _validation.sistoleError : null,
-            suffixText: 'mmHg',
-            prefixIcon: const Icon(Icons.arrow_upward, color: AppColors.sistole),
-          ),
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          label: 'Presión Sistólica (Máxima)',
+          unit: 'mmHg',
+          icon: const Icon(Icons.arrow_upward, color: AppColors.sistole),
+          error: _validation.sistoleError,
         ),
         const SizedBox(height: 16),
-        TextField(
+        _numberField(
           controller: _diastoleController,
-          decoration: InputDecoration(
-            labelText: 'Presión Diastólica (Mínima)',
-            errorText: _showErrors ? _validation.diastoleError : null,
-            suffixText: 'mmHg',
-            prefixIcon: const Icon(Icons.arrow_downward, color: AppColors.diastole),
-          ),
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          label: 'Presión Diastólica (Mínima)',
+          unit: 'mmHg',
+          icon: const Icon(Icons.arrow_downward, color: AppColors.diastole),
+          error: _validation.diastoleError,
         ),
         const SizedBox(height: 16),
-        TextField(
+        _numberField(
           controller: _ritmoCardiacoController,
-          decoration: InputDecoration(
-            labelText: 'Pulso (Ritmo Cardíaco)',
-            errorText: _showErrors ? _validation.ritmoError : null,
-            suffixText: 'ppm',
-            prefixIcon: const Icon(Icons.favorite, color: AppColors.ritmo),
-          ),
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          label: 'Pulso (Ritmo Cardíaco)',
+          unit: 'ppm',
+          icon: const Icon(Icons.favorite, color: AppColors.ritmo),
+          error: _validation.ritmoError,
+          isLast: true,
         ),
       ],
     );
   }
 
+  Widget _numberField({
+    required TextEditingController controller,
+    required String label,
+    required String unit,
+    required Icon icon,
+    required String? error,
+    bool isLast = false,
+  }) {
+    int previousLength = controller.text.length;
+    return TextField(
+      controller: controller,
+      style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+      decoration: InputDecoration(
+        labelText: label,
+        errorText: _showErrors ? error : null,
+        errorStyle: const TextStyle(fontSize: 15),
+        suffixText: unit,
+        prefixIcon: icon,
+      ),
+      keyboardType: TextInputType.number,
+      textInputAction: isLast ? TextInputAction.done : TextInputAction.next,
+      inputFormatters: [
+        FilteringTextInputFormatter.digitsOnly,
+        LengthLimitingTextInputFormatter(3),
+      ],
+      onChanged: (text) {
+        // Pasa solo al siguiente campo (o cierra el teclado en el último),
+        // pero no al borrar.
+        final bool isTyping = text.length > previousLength;
+        previousLength = text.length;
+        if (!isTyping || !isCompleteNumber(text)) return;
+        if (isLast) {
+          FocusScope.of(context).unfocus();
+        } else {
+          FocusScope.of(context).nextFocus();
+        }
+      },
+    );
+  }
+
+  Future<void> _pickDate() async {
+    final DateTime now = DateTime.now();
+    final DateTime base = _pickedDateTime ?? now;
+    final DateTime? date = await showDatePicker(
+      context: context,
+      initialDate: base.isAfter(now) ? now : base,
+      firstDate: DateTime(2000),
+      lastDate: now,
+    );
+    if (date == null || !mounted) return;
+    _setPickedDateTime(DateTime(date.year, date.month, date.day, base.hour, base.minute));
+  }
+
+  Future<void> _pickTime() async {
+    final DateTime base = _pickedDateTime ?? DateTime.now();
+    final TimeOfDay? time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(base),
+    );
+    if (time == null || !mounted) return;
+    _setPickedDateTime(DateTime(base.year, base.month, base.day, time.hour, time.minute));
+  }
+
+  void _setPickedDateTime(DateTime picked) {
+    if (picked.isAfter(DateTime.now())) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('La fecha y la hora no pueden ser futuras.')),
+      );
+      return;
+    }
+    setState(() => _pickedDateTime = picked);
+  }
+
   Widget _buildDateTimeSelectors() {
+    final DateTime? picked = _pickedDateTime;
     return Row(
       children: [
         Expanded(
-          child: OutlinedButton.icon(
-            onPressed: () async {
-              final date = await showDatePicker(context: context, initialDate: _selectedDateTime, firstDate: DateTime(2000), lastDate: DateTime.now());
-              if (date != null) setState(() => _selectedDateTime = DateTime(date.year, date.month, date.day, _selectedDateTime.hour, _selectedDateTime.minute));
-            },
-            icon: const Icon(Icons.calendar_today),
-            label: Text(DateFormat('dd/MM/yy').format(_selectedDateTime)),
-            style: OutlinedButton.styleFrom(padding: const EdgeInsets.all(16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+          child: _dateTimeButton(
+            icon: Icons.calendar_today,
+            label: picked == null ? 'Hoy' : DateFormat('dd/MM/yy').format(picked),
+            onPressed: _pickDate,
           ),
         ),
         const SizedBox(width: 12),
         Expanded(
-          child: OutlinedButton.icon(
-            onPressed: () async {
-              final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_selectedDateTime));
-              if (time != null) setState(() => _selectedDateTime = DateTime(_selectedDateTime.year, _selectedDateTime.month, _selectedDateTime.day, time.hour, time.minute));
-            },
-            icon: const Icon(Icons.access_time),
-            label: Text(DateFormat('HH:mm').format(_selectedDateTime)),
-            style: OutlinedButton.styleFrom(padding: const EdgeInsets.all(16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+          child: _dateTimeButton(
+            icon: Icons.access_time,
+            label: picked == null ? 'Ahora' : DateFormat('HH:mm').format(picked),
+            onPressed: _pickTime,
           ),
         ),
       ],
+    );
+  }
+
+  Widget _dateTimeButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+  }) {
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon),
+      label: Text(label, style: const TextStyle(fontSize: 16)),
+      style: OutlinedButton.styleFrom(
+        padding: const EdgeInsets.all(16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
     );
   }
 }

@@ -7,6 +7,7 @@ import '../models/paciente.dart';
 import '../services/paciente_preference_service.dart';
 import '../services/sync_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/sync_status_card.dart';
 import 'exportar_datos_page.dart';
 import 'recordatorios_page.dart';
 import 'seleccionar_paciente_page.dart';
@@ -21,7 +22,7 @@ class BienvenidosPage extends StatefulWidget {
   State<BienvenidosPage> createState() => _BienvenidosPageState();
 }
 
-class _BienvenidosPageState extends State<BienvenidosPage> {
+class _BienvenidosPageState extends State<BienvenidosPage> with WidgetsBindingObserver {
   final PacientePreferenceService _preferenceService =
       PacientePreferenceService();
   String _appVersion = '';
@@ -30,9 +31,23 @@ class _BienvenidosPageState extends State<BienvenidosPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadAppVersion();
     _loadPacienteActivo();
-    unawaited(_retryPendingSyncSafely());
+    unawaited(SyncService.instance.resume());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Al volver a la app se reintenta lo pendiente: los reintentos automáticos
+  /// se detienen después de unos minutos sin conexión.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(SyncService.instance.resume());
   }
 
   Future<void> _loadPacienteActivo() async {
@@ -51,14 +66,6 @@ class _BienvenidosPageState extends State<BienvenidosPage> {
       ),
     );
     await _loadPacienteActivo();
-  }
-
-  Future<void> _retryPendingSyncSafely() async {
-    try {
-      await SyncService.instance.processQueue();
-    } catch (_) {
-      // Se reintentará con el siguiente guardado; no debe afectar el arranque.
-    }
   }
 
   Future<void> _loadAppVersion() async {
@@ -112,7 +119,7 @@ class _BienvenidosPageState extends State<BienvenidosPage> {
                   Text(
                     title,
                     style: const TextStyle(
-                      fontSize: 17,
+                      fontSize: 19,
                       color: Colors.white,
                       fontWeight: FontWeight.w700,
                     ),
@@ -122,7 +129,7 @@ class _BienvenidosPageState extends State<BienvenidosPage> {
                     subtitle,
                     style: const TextStyle(
                       color: Color(0xFFE2E8F0),
-                      fontSize: 13,
+                      fontSize: 15,
                     ),
                   ),
                 ],
@@ -182,7 +189,9 @@ class _BienvenidosPageState extends State<BienvenidosPage> {
                   ],
                 ),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 12),
+              SyncStatusCard(syncService: SyncService.instance),
+              const SizedBox(height: 12),
               _menuCard(
                 icon: Icons.add_chart,
                 title: 'Ingresar Datos',

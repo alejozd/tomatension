@@ -291,7 +291,7 @@ class _ExportarDatosPageState extends State<ExportarDatosPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(label, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+              Text(label, style: const TextStyle(fontSize: 13, color: Colors.grey)),
               const SizedBox(height: 4),
               Text(DateFormat('dd/MM/yyyy').format(date), style: const TextStyle(fontWeight: FontWeight.bold)),
             ],

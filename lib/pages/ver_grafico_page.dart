@@ -180,7 +180,7 @@ class _VerGraficoPageState extends State<VerGraficoPage> {
     // pegados al borde; con una sola lectura el rango no puede ser cero.
     final double padding = max(6, _spanHours * 0.03);
     final Color gridColor = Colors.grey.withValues(alpha: 0.15);
-    const TextStyle axisStyle = TextStyle(fontSize: 10, color: Colors.grey);
+    const TextStyle axisStyle = TextStyle(fontSize: 13, color: Colors.grey);
 
     return LineChartData(
       minX: -padding,
@@ -300,7 +300,7 @@ class _VerGraficoPageState extends State<VerGraficoPage> {
             Container(width: 18, height: 2, color: color),
             const SizedBox(width: 6),
             Flexible(
-              child: Text(text, style: TextStyle(fontSize: 11, color: context.mutedTextColor)),
+              child: Text(text, style: TextStyle(fontSize: 13, color: context.mutedTextColor)),
             ),
           ],
         );
@@ -397,13 +397,13 @@ class _VerGraficoPageState extends State<VerGraficoPage> {
                 summary?.average.toString() ?? '-',
                 style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
               ),
-              Text('Promedio', style: TextStyle(fontSize: 10, color: context.mutedTextColor)),
+              Text('Promedio', style: TextStyle(fontSize: 13, color: context.mutedTextColor)),
               const SizedBox(height: 6),
               Text(
                 summary == null ? '' : '${summary.minimum} – ${summary.maximum}',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
               ),
-              Text('Mín – Máx', style: TextStyle(fontSize: 10, color: context.mutedTextColor)),
+              Text('Mín – Máx', style: TextStyle(fontSize: 13, color: context.mutedTextColor)),
             ],
           ),
         ),
@@ -421,7 +421,7 @@ class _VerGraficoPageState extends State<VerGraficoPage> {
           child: Column(
             children: [
               Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-              Text(hours, style: TextStyle(fontSize: 10, color: context.mutedTextColor)),
+              Text(hours, style: TextStyle(fontSize: 13, color: context.mutedTextColor)),
               const SizedBox(height: 8),
               Text(
                 sis == null || dia == null ? '-' : '${sis.average}/${dia.average}',
@@ -429,7 +429,7 @@ class _VerGraficoPageState extends State<VerGraficoPage> {
               ),
               Text(
                 '${data.length} ${data.length == 1 ? 'lectura' : 'lecturas'}',
-                style: TextStyle(fontSize: 10, color: context.mutedTextColor),
+                style: TextStyle(fontSize: 13, color: context.mutedTextColor),
               ),
             ],
           ),

@@ -333,16 +333,6 @@ class DatabaseService {
     });
   }
 
-  Future<int> updateTensionData(TensionData data) async {
-    final db = await database;
-    return db.update(
-      'TensionData',
-      data.toMap(),
-      where: 'id = ?',
-      whereArgs: [data.id],
-    );
-  }
-
   Future<int> deleteTensionData(int id) async {
     final db = await database;
     return db.delete('TensionData', where: 'id = ?', whereArgs: [id]);

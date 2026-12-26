@@ -191,4 +191,38 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('Presión baja'), findsOneWidget);
   });
+
+  testWidgets('pasa solo al siguiente campo al completar el número, no al borrar', (tester) async {
+    bool enfocado(int i) =>
+        tester.widgetList<EditableText>(find.byType(EditableText)).elementAt(i).focusNode.hasFocus;
+    await abrir(tester);
+
+    await tester.enterText(find.byType(TextField).at(0), '12');
+    await tester.pump();
+    expect(enfocado(0), isTrue);
+    await tester.enterText(find.byType(TextField).at(0), '120');
+    await tester.pump();
+    expect(enfocado(1), isTrue);
+
+    await tester.enterText(find.byType(TextField).at(1), '75');
+    await tester.pump();
+    expect(enfocado(2), isTrue);
+
+    await tester.enterText(find.byType(TextField).at(0), '95');
+    await tester.pump();
+    expect(enfocado(0), isTrue, reason: 'de "120" a "95" se está borrando');
+  });
+
+  testWidgets('sin elegir fecha se guarda la hora del momento de guardar', (tester) async {
+    await abrir(tester);
+    expect(find.text('Ahora'), findsOneWidget);
+    await escribir(tester, '120', '75', '70');
+    // Reloj real: la hora no puede quedar fijada al abrir el formulario.
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    final antesDeGuardar = DateTime.now();
+    await tester.tap(guardar);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(db.guardadas.single.fechaHora.isBefore(antesDeGuardar), isFalse);
+  });
 }

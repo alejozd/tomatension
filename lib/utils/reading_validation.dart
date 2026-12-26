@@ -67,3 +67,8 @@ class ReadingValidation {
     return null;
   }
 }
+
+/// Si ya no falta escribir más dígitos: "120" y "95" están completos, pero
+/// "12" puede ser el comienzo de "120" y "38" es tan raro que mejor esperar.
+bool isCompleteNumber(String text) =>
+    text.length == 3 || (text.length == 2 && text.compareTo('40') >= 0);
