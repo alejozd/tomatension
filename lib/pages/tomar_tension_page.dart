@@ -7,7 +7,6 @@ import 'package:progress_state_button/progress_button.dart';
 import '../models/paciente.dart';
 import '../models/tension_data.dart';
 import '../services/database_service.dart';
-import '../services/ocr_service.dart';
 import '../services/paciente_preference_service.dart';
 import '../services/sync_service.dart';
 import '../theme/app_theme.dart';
@@ -20,13 +19,11 @@ class TomarTensionPage extends StatefulWidget {
     super.key,
     this.editingData,
     @visibleForTesting this.databaseService,
-    @visibleForTesting this.ocrService,
     @visibleForTesting this.syncService,
   });
 
   final TensionData? editingData;
   final DatabaseService? databaseService;
-  final OcrService? ocrService;
   final SyncService? syncService;
 
   @override
@@ -38,7 +35,6 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
   final _diastoleController = TextEditingController();
   final _ritmoCardiacoController = TextEditingController();
   late final DatabaseService _databaseService = widget.databaseService ?? DatabaseService();
-  late final OcrService _ocrService = widget.ocrService ?? OcrService();
   late final SyncService _syncService = widget.syncService ?? SyncService.instance;
   final PacientePreferenceService _pacientePreferenceService =
       PacientePreferenceService();
@@ -54,7 +50,6 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
   ReadingValidation _validation =
       ReadingValidation.of(sistole: null, diastole: null, ritmo: null);
   Paciente? _paciente;
-  bool _isScanning = false;
   TensionData? _previewData;
 
   bool get _isEditing => widget.editingData != null;
@@ -102,55 +97,7 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
     _sistoleController.dispose();
     _diastoleController.dispose();
     _ritmoCardiacoController.dispose();
-    _ocrService.dispose();
     super.dispose();
-  }
-
-  Future<void> _scanFromCamera() async {
-    setState(() => _isScanning = true);
-
-    try {
-      final reading = await _ocrService.captureAndRecognize();
-      if (!mounted) return;
-
-      if (reading == null) {
-        // El usuario cerró la cámara sin tomar foto.
-        return;
-      }
-
-      // Se reemplazan los tres campos, también con vacío: conservar los de un
-      // escaneo anterior mezclaría dos mediciones distintas.
-      if (!reading.isEmpty) {
-        _sistoleController.text = reading.sistole?.toString() ?? '';
-        _diastoleController.text = reading.diastole?.toString() ?? '';
-        _ritmoCardiacoController.text = reading.ritmoCardiaco?.toString() ?? '';
-      }
-
-      final String faltantes = [
-        if (reading.sistole == null) 'sistólica',
-        if (reading.diastole == null) 'diastólica',
-        if (reading.ritmoCardiaco == null) 'pulso',
-      ].join(' y ');
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            reading.isComplete
-                ? 'Datos detectados. Revísalos antes de guardar.'
-                : reading.isEmpty
-                    ? 'No se pudo leer la pantalla. Ingresa los valores manualmente.'
-                    : 'No se pudo leer: $faltantes. Escríbelo a mano y revisa el resto.',
-          ),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudo leer la foto: $e')),
-      );
-    } finally {
-      if (mounted) setState(() => _isScanning = false);
-    }
   }
 
   void _updatePreview() {
@@ -305,19 +252,6 @@ class _TomarTensionPageState extends State<TomarTensionPage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(_isEditing ? 'Editar Medición' : 'Nueva Medición'),
-        actions: [
-          IconButton(
-            icon: _isScanning
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                  )
-                : const Icon(Icons.camera_alt),
-            tooltip: 'Escanear tensiómetro',
-            onPressed: _isScanning ? null : _scanFromCamera,
-          ),
-        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),

@@ -5,9 +5,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tomatension/models/tension_data.dart';
 import 'package:tomatension/pages/tomar_tension_page.dart';
-import 'package:tomatension/services/bp_ocr_parser.dart';
 import 'package:tomatension/services/database_service.dart';
-import 'package:tomatension/services/ocr_service.dart';
 import 'package:tomatension/services/sync_service.dart';
 
 class _FakeDb extends DatabaseService {
@@ -28,24 +26,12 @@ class _FakeDb extends DatabaseService {
   Future<List<SyncOperation>> getPendingSyncOperations({int limit = 25}) async => [];
 }
 
-class _FakeOcr implements OcrService {
-  final List<BloodPressureReading> lecturas = [];
-
-  @override
-  Future<BloodPressureReading?> captureAndRecognize() async => lecturas.removeAt(0);
-
-  @override
-  void dispose() {}
-}
-
 void main() {
   late _FakeDb db;
-  late _FakeOcr ocr;
 
   setUp(() {
     SharedPreferences.setMockInitialValues({'paciente_id_activo': 1});
     db = _FakeDb();
-    ocr = _FakeOcr();
   });
 
   /// Abre el formulario encima de una pantalla de inicio, como en la app.
@@ -63,7 +49,6 @@ void main() {
               MaterialPageRoute<void>(
                 builder: (_) => TomarTensionPage(
                   databaseService: db,
-                  ocrService: ocr,
                   syncService: SyncService(
                     client: MockClient((_) async => http.Response('', 200)),
                     databaseService: db,
@@ -86,9 +71,6 @@ void main() {
     await tester.enterText(find.byType(TextField).at(2), pulso);
     await tester.pump();
   }
-
-  String campo(WidgetTester tester, int i) =>
-      tester.widget<TextField>(find.byType(TextField).at(i)).controller!.text;
 
   final guardar = find.text('GUARDAR LECTURA');
 
@@ -177,28 +159,6 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(db.guardadas.single.sistole, 125);
-  });
-
-  testWidgets('un segundo escaneo incompleto no conserva valores del primero', (tester) async {
-    ocr.lecturas.addAll(const [
-      BloodPressureReading(sistole: 130, diastole: 85, ritmoCardiaco: 70),
-      BloodPressureReading(sistole: 150),
-      BloodPressureReading(),
-    ]);
-    await abrir(tester);
-
-    await tester.tap(find.byTooltip('Escanear tensiómetro'));
-    await tester.pumpAndSettle();
-    expect([campo(tester, 0), campo(tester, 1), campo(tester, 2)], ['130', '85', '70']);
-
-    await tester.tap(find.byTooltip('Escanear tensiómetro'));
-    await tester.pumpAndSettle();
-    expect([campo(tester, 0), campo(tester, 1), campo(tester, 2)], ['150', '', '']);
-
-    // Si no se leyó nada, no se borra lo que ya hay.
-    await tester.tap(find.byTooltip('Escanear tensiómetro'));
-    await tester.pumpAndSettle();
-    expect(campo(tester, 0), '150');
   });
 
   testWidgets('muestra el paciente y guarda con el que se ve al cambiarlo', (tester) async {
