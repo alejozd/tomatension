@@ -28,13 +28,13 @@ class SyncStatusCard extends StatelessWidget {
               Icons.error_outline,
               const Color(0xFFEF4444),
               'El servidor no aceptó ${_lecturas(status.rejected)}. '
-                  'Siguen guardados en este teléfono.',
+                  'Nada se ha borrado de este teléfono.',
             ),
           _ => (
               Icons.cloud_upload,
               const Color(0xFFF59E0B),
               '${_lecturas(status.pending)} por enviar. '
-                  'Se enviarán solos cuando haya conexión.',
+                  'El envío es automático al tener conexión.',
             ),
         };
 
